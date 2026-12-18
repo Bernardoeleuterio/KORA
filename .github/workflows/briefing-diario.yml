@@ -4,9 +4,13 @@ name: Briefing diario do KORA
 # hiberna apos inatividade e nao tem cron interno confiavel sozinho — este
 # workflow "acorda" o servico e dispara o briefing na hora certa, sem
 # precisar de nenhum servico externo pago.
+#
+# Agendamento diario DESATIVADO em 2026-12-17: os Diario/Briefing-*.md
+# gerados todo dia estavam enchendo o Vault e poluindo a busca semantica.
+# Para reativar, devolva o bloco abaixo para dentro de "on":
+#   schedule:
+#     - cron: "0 10 * * *" # 07:00 horario de Brasilia (UTC-3), todos os dias
 "on":
-  schedule:
-    - cron: "0 10 * * *" # 07:00 horario de Brasilia (UTC-3), todos os dias
   workflow_dispatch: {} # permite disparar manualmente pela aba Actions
 
 jobs:
