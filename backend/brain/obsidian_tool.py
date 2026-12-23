@@ -1,6 +1,7 @@
 """Leitura, escrita e sincronizacao via Git de notas do Vault do Obsidian."""
 
 import fnmatch
+from collections.abc import Callable
 from pathlib import Path
 
 import git
@@ -125,12 +126,27 @@ def write_note(
     vault_path: str | None = None,
 ) -> Path:
     """Cria ou edita uma nota e sincroniza a alteracao via Git (pull --rebase, add, commit, push)."""
+    return transform_note(relative_path, lambda _: content, commit_message, vault_path)
+
+
+def transform_note(
+    relative_path: str,
+    transformar: Callable[[str], str],
+    commit_message: str | None = None,
+    vault_path: str | None = None,
+) -> Path:
+    """Como write_note, mas calcula o conteudo novo a partir do atual ("" se a nota nao existir).
+
+    A leitura acontece depois do pull, para nao sobrescrever uma edicao feita
+    em outro aparelho.
+    """
     root, target = _resolve_path(relative_path, vault_path)
     _git_pull_rebase(root)
 
     ja_existia = target.is_file()
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(content, encoding="utf-8")
+    atual = target.read_text(encoding="utf-8") if ja_existia else ""
+    target.write_text(transformar(atual), encoding="utf-8")
 
     acao = "atualiza" if ja_existia else "cria"
     mensagem = commit_message or f"docs: {acao} nota {relative_path}"

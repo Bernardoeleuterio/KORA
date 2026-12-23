@@ -147,6 +147,20 @@ def test_remover_evento_agenda_chama_google_agenda(monkeypatch):
     assert chamadas == ["evt123"]
 
 
+def test_registrar_memoria_chama_memoria(monkeypatch):
+    chamadas = []
+    monkeypatch.setattr(
+        tools.memoria, "registrar", lambda tipo, texto: chamadas.append((tipo, texto)) or "Memoria/Decisoes.md"
+    )
+
+    assert tools.registrar_memoria("decisao", "usar X") == "Registrado em Memoria/Decisoes.md"
+    assert chamadas == [("decisao", "usar X")]
+
+
+def test_registrar_memoria_devolve_a_recusa_para_o_modelo():
+    assert tools.registrar_memoria("decisao", "a senha é 1234").startswith("Nao registrado:")
+
+
 def test_ferramentas_registra_todas_as_funcoes():
     assert tools.FERRAMENTAS == [
         tools.ler_nota,
@@ -159,4 +173,5 @@ def test_ferramentas_registra_todas_as_funcoes():
         tools.listar_eventos_agenda,
         tools.criar_evento_agenda,
         tools.remover_evento_agenda,
+        tools.registrar_memoria,
     ]

@@ -7,7 +7,7 @@ Python automaticamente quando o modelo decide usa-la.
 
 from datetime import datetime, timedelta
 
-from backend.brain import busca_semantica, google_agenda, obsidian_tool
+from backend.brain import busca_semantica, google_agenda, memoria, obsidian_tool
 
 
 def ler_nota(caminho_relativo: str) -> str:
@@ -117,6 +117,20 @@ def remover_evento_agenda(evento_id: str) -> str:
     return f"Evento {evento_id} removido"
 
 
+def registrar_memoria(tipo: str, texto: str) -> str:
+    """Anota algo duradouro sobre o Bernardo na memoria permanente, sem apagar o que ja existe.
+
+    Args:
+        tipo: "preferencia", "jeito_de_trabalhar", "correcao" (erro da KORA a nao repetir) ou "decisao".
+        texto: o que lembrar, em uma frase curta em portugues; em decisoes, inclua o motivo se ele foi dito.
+    """
+    try:
+        caminho = memoria.registrar(tipo, texto)
+    except ValueError as erro:
+        return f"Nao registrado: {erro}"
+    return f"Registrado em {caminho}"
+
+
 FERRAMENTAS = [
     ler_nota,
     listar_notas,
@@ -128,4 +142,5 @@ FERRAMENTAS = [
     listar_eventos_agenda,
     criar_evento_agenda,
     remover_evento_agenda,
+    registrar_memoria,
 ]

@@ -10,6 +10,7 @@ from google.genai import errors, types
 from openai import AsyncOpenAI, OpenAI
 
 from backend import config
+from backend.brain import memoria
 
 logger = logging.getLogger("kora.llm")
 
@@ -115,6 +116,13 @@ def _eh_erro_de_cota(erro: Exception) -> bool:
     return isinstance(erro, errors.ClientError) and erro.code == 429
 
 
+def _resolver_instrucao(system_instruction: str | None, pode_registrar: bool) -> str | None:
+    """Inclui a memoria sobre o usuario na instrucao padrao; instrucoes proprias (ex: briefing) ficam como estao."""
+    if system_instruction != INSTRUCAO_SISTEMA_PADRAO:
+        return system_instruction
+    return memoria.instrucao_com_memoria(system_instruction, pode_registrar)
+
+
 def _montar_conteudo_gemini(pergunta: str, historico: list[dict] | None) -> list[types.Content]:
     conteudo = [
         types.Content(role="model" if turno["papel"] == "kora" else "user", parts=[types.Part(text=turno["conteudo"])])
@@ -195,7 +203,9 @@ def perguntar(
     uso.registrar_chamada()
 
     client = _get_client()
-    cfg = types.GenerateContentConfig(tools=tools, system_instruction=system_instruction)
+    cfg = types.GenerateContentConfig(
+        tools=tools, system_instruction=_resolver_instrucao(system_instruction, pode_registrar=bool(tools))
+    )
     conteudo = _montar_conteudo_gemini(pergunta, historico)
     try:
         resposta = client.models.generate_content(model=model, contents=conteudo, config=cfg)
@@ -208,7 +218,7 @@ def perguntar(
                 MODELO_FALLBACK,
             )
         logger.warning("Gemini indisponivel (cota excedida); usando fallback %s", MODELO_FALLBACK)
-        return _perguntar_fallback(pergunta, system_instruction, historico)
+        return _perguntar_fallback(pergunta, _resolver_instrucao(system_instruction, pode_registrar=False), historico)
 
     uso.registrar_uso(resposta.usage_metadata)
     return resposta
@@ -238,6 +248,7 @@ async def perguntar_stream(
     uso.registrar_chamada()
 
     client = _get_client()
+    system_instruction = _resolver_instrucao(system_instruction, pode_registrar=False)
     cfg = types.GenerateContentConfig(system_instruction=system_instruction)
     conteudo = _montar_conteudo_gemini(pergunta, historico)
 
