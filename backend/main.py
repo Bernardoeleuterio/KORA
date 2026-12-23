@@ -4,6 +4,7 @@ import base64
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, WebSocket, WebSocketDisconnect, status
+from fastapi.concurrency import run_in_threadpool
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -12,6 +13,8 @@ from backend.brain import briefing, historico, llm, tools
 from backend.voice import tts
 
 DIRETORIO_FRONTEND = Path(__file__).resolve().parent.parent / "frontend"
+
+RESPOSTA_VAZIA = "Nao consegui formular uma resposta. Pode perguntar de novo?"
 
 app = FastAPI(title="KORA")
 
@@ -37,6 +40,17 @@ def exigir_token_http(authorization: str | None = Header(default=None)) -> None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Token de acesso invalido ou ausente")
 
 
+def _responder(mensagem: str) -> str:
+    """Pergunta ao Gemini com as ferramentas e o historico recente, e salva os dois turnos."""
+    turnos_anteriores = historico.carregar_recentes()
+    resposta = llm.perguntar(mensagem, tools=tools.FERRAMENTAS, historico=turnos_anteriores)
+    # O Gemini pode terminar sem texto depois de usar ferramentas.
+    texto = resposta.text or RESPOSTA_VAZIA
+    historico.salvar_turno("usuario", mensagem)
+    historico.salvar_turno("kora", texto)
+    return texto
+
+
 @app.get("/health")
 def health() -> dict:
     return {"status": "ok"}
@@ -44,11 +58,7 @@ def health() -> dict:
 
 @app.post("/chat", response_model=RespostaChat, dependencies=[Depends(exigir_token_http)])
 def chat(corpo: MensagemChat) -> RespostaChat:
-    turnos_anteriores = historico.carregar_recentes()
-    resposta = llm.perguntar(corpo.mensagem, tools=tools.FERRAMENTAS, historico=turnos_anteriores)
-    historico.salvar_turno("usuario", corpo.mensagem)
-    historico.salvar_turno("kora", resposta.text)
-    return RespostaChat(resposta=resposta.text)
+    return RespostaChat(resposta=_responder(corpo.mensagem))
 
 
 @app.post("/agente/briefing", response_model=RespostaBriefing, dependencies=[Depends(exigir_token_http)])
@@ -58,8 +68,7 @@ async def agente_briefing(voz: bool = False) -> RespostaBriefing:
     Pensado para ser chamado por um agendador externo (Etapa 18) — o Render
     free tier hiberna e nao roda cron interno de forma confiavel sozinho.
     Com `?voz=true`, sintetiza o audio do texto ja gerado (Etapa 12) e retorna
-    junto em base64 — sem depender de Function Calling, que nao funciona no
-    modo streaming usado pelo `/ws` (limitacao da Etapa 8).
+    junto em base64.
     """
     texto = briefing.gerar_briefing()
     audio_base64 = None
@@ -71,7 +80,11 @@ async def agente_briefing(voz: bool = False) -> RespostaBriefing:
 
 @app.websocket("/ws")
 async def chat_websocket(websocket: WebSocket, token: str | None = Query(default=None)) -> None:
-    """Streama a resposta do Gemini em pedacos de texto e, se `voz` for pedido, envia o audio depois (em binario)."""
+    """Responde em texto e, se `voz` for pedido, envia o audio depois (em binario).
+
+    Sem streaming desde a Etapa 20: a resposta vai em um unico `pedaco`, porque
+    o streaming nao funciona junto com as ferramentas (ver llm.perguntar_stream).
+    """
     await websocket.accept()
 
     if config.KORA_ACCESS_TOKEN and token != config.KORA_ACCESS_TOKEN:
@@ -87,19 +100,13 @@ async def chat_websocket(websocket: WebSocket, token: str | None = Query(default
             mensagem = dados.get("mensagem", "")
             voz = bool(dados.get("voz", False))
             try:
-                turnos_anteriores = historico.carregar_recentes()
-                pedacos_resposta = []
-                async for pedaco in llm.perguntar_stream(mensagem, historico=turnos_anteriores):
-                    pedacos_resposta.append(pedaco)
-                    await websocket.send_json({"tipo": "pedaco", "texto": pedaco})
+                # Em outra thread: a chamada e bloqueante e pararia o servidor inteiro.
+                resposta = await run_in_threadpool(_responder, mensagem)
+                await websocket.send_json({"tipo": "pedaco", "texto": resposta})
                 await websocket.send_json({"tipo": "fim"})
 
-                resposta_completa = "".join(pedacos_resposta)
-                historico.salvar_turno("usuario", mensagem)
-                historico.salvar_turno("kora", resposta_completa)
-
-                if voz and pedacos_resposta:
-                    audio = await tts.sintetizar(resposta_completa)
+                if voz:
+                    audio = await tts.sintetizar(resposta)
                     await websocket.send_bytes(audio)
             except Exception as erro:
                 await websocket.send_json({"tipo": "erro", "mensagem": str(erro)})

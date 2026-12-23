@@ -1,9 +1,9 @@
 """Memoria da KORA sobre o usuario: preferencias, jeito de trabalhar, correcoes e decisoes.
 
 Fica em duas notas curtas do Vault, incluidas na instrucao de sistema de toda
-conversa (ver llm.py) em vez de buscadas via Function Calling: o /ws usa
-streaming, que nao suporta ferramentas (limitacao da Etapa 8). O resto do
-Vault continua sendo buscado sob demanda (Etapas 4 e 17).
+conversa (ver llm.py) em vez de buscadas via Function Calling: assim o modelo
+nao precisa lembrar de procura-las, e elas valem ate no fallback, que nao tem
+ferramentas. O resto do Vault continua sendo buscado sob demanda (Etapas 4 e 17).
 """
 
 import logging

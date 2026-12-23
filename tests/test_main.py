@@ -12,6 +12,10 @@ class FakeResponse:
         self.text = text
 
 
+def _fake_perguntar(monkeypatch, texto):
+    monkeypatch.setattr(main.llm, "perguntar", lambda mensagem, tools=None, historico=None: FakeResponse(texto))
+
+
 @pytest.fixture(autouse=True)
 def sem_token_de_acesso_por_padrao(monkeypatch):
     """Torna os testes independentes do KORA_ACCESS_TOKEN configurado no .env real."""
@@ -101,26 +105,23 @@ def test_frontend_index_e_arquivos_estaticos_servidos():
     assert icone.headers["content-type"] == "image/png"
 
 
-def test_websocket_streama_pedacos_e_avisa_o_fim(monkeypatch):
+def test_websocket_responde_com_as_ferramentas_e_avisa_o_fim(monkeypatch):
     chamadas = []
 
-    async def fake_perguntar_stream(mensagem, historico=None):
-        chamadas.append((mensagem, historico))
-        for pedaco in ["Ola", " mundo"]:
-            yield pedaco
+    def fake_perguntar(mensagem, tools=None, historico=None):
+        chamadas.append((mensagem, tools, historico))
+        return FakeResponse("Ola mundo")
 
-    monkeypatch.setattr(main.llm, "perguntar_stream", fake_perguntar_stream)
+    monkeypatch.setattr(main.llm, "perguntar", fake_perguntar)
 
     cliente = TestClient(main.app)
     with cliente.websocket_connect("/ws") as websocket:
         websocket.send_json({"mensagem": "oi"})
-        pedaco1 = websocket.receive_json()
-        pedaco2 = websocket.receive_json()
+        pedaco = websocket.receive_json()
         fim = websocket.receive_json()
 
-    assert chamadas == [("oi", [])]
-    assert pedaco1 == {"tipo": "pedaco", "texto": "Ola"}
-    assert pedaco2 == {"tipo": "pedaco", "texto": " mundo"}
+    assert chamadas == [("oi", main.tools.FERRAMENTAS, [])]
+    assert pedaco == {"tipo": "pedaco", "texto": "Ola mundo"}
     assert fim == {"tipo": "fim"}
 
     turnos_salvos = main.historico.carregar_recentes()
@@ -130,12 +131,21 @@ def test_websocket_streama_pedacos_e_avisa_o_fim(monkeypatch):
     ]
 
 
-def test_websocket_avisa_erro_sem_derrubar_a_conexao(monkeypatch):
-    async def fake_perguntar_stream_com_erro(mensagem, historico=None):
-        raise RuntimeError("cota da API excedida")
-        yield  # pragma: no cover - torna a funcao um gerador async
+def test_websocket_resposta_sem_texto_vira_aviso(monkeypatch):
+    _fake_perguntar(monkeypatch, None)
 
-    monkeypatch.setattr(main.llm, "perguntar_stream", fake_perguntar_stream_com_erro)
+    cliente = TestClient(main.app)
+    with cliente.websocket_connect("/ws") as websocket:
+        websocket.send_json({"mensagem": "oi"})
+        assert websocket.receive_json() == {"tipo": "pedaco", "texto": main.RESPOSTA_VAZIA}
+        assert websocket.receive_json() == {"tipo": "fim"}
+
+
+def test_websocket_avisa_erro_sem_derrubar_a_conexao(monkeypatch):
+    def fake_perguntar_com_erro(mensagem, tools=None, historico=None):
+        raise RuntimeError("cota da API excedida")
+
+    monkeypatch.setattr(main.llm, "perguntar", fake_perguntar_com_erro)
 
     cliente = TestClient(main.app)
     with cliente.websocket_connect("/ws") as websocket:
@@ -143,10 +153,7 @@ def test_websocket_avisa_erro_sem_derrubar_a_conexao(monkeypatch):
         erro = websocket.receive_json()
 
         # a conexao continua utilizavel apos o erro
-        async def fake_perguntar_stream_ok(mensagem, historico=None):
-            yield "tudo bem agora"
-
-        monkeypatch.setattr(main.llm, "perguntar_stream", fake_perguntar_stream_ok)
+        _fake_perguntar(monkeypatch, "tudo bem agora")
         websocket.send_json({"mensagem": "oi de novo"})
         pedaco = websocket.receive_json()
         fim = websocket.receive_json()
@@ -157,23 +164,18 @@ def test_websocket_avisa_erro_sem_derrubar_a_conexao(monkeypatch):
 
 
 def test_websocket_envia_audio_quando_voz_e_pedida(monkeypatch):
-    async def fake_perguntar_stream(mensagem, historico=None):
-        for pedaco in ["Ola", " mundo"]:
-            yield pedaco
-
+    _fake_perguntar(monkeypatch, "Ola mundo")
     chamadas_tts = []
 
     async def fake_sintetizar(texto):
         chamadas_tts.append(texto)
         return b"audio-fake"
 
-    monkeypatch.setattr(main.llm, "perguntar_stream", fake_perguntar_stream)
     monkeypatch.setattr(main.tts, "sintetizar", fake_sintetizar)
 
     cliente = TestClient(main.app)
     with cliente.websocket_connect("/ws") as websocket:
         websocket.send_json({"mensagem": "oi", "voz": True})
-        websocket.receive_json()
         websocket.receive_json()
         fim = websocket.receive_json()
         audio = websocket.receive_bytes()
@@ -184,13 +186,11 @@ def test_websocket_envia_audio_quando_voz_e_pedida(monkeypatch):
 
 
 def test_websocket_nao_sintetiza_audio_sem_pedido_de_voz(monkeypatch):
-    async def fake_perguntar_stream(mensagem, historico=None):
-        yield "Ola"
+    _fake_perguntar(monkeypatch, "Ola")
 
     async def tts_nao_deveria_ser_chamado(texto):
         raise AssertionError("tts.sintetizar nao deveria ser chamado quando voz nao foi pedida")
 
-    monkeypatch.setattr(main.llm, "perguntar_stream", fake_perguntar_stream)
     monkeypatch.setattr(main.tts, "sintetizar", tts_nao_deveria_ser_chamado)
 
     cliente = TestClient(main.app)
@@ -304,10 +304,7 @@ def test_websocket_com_token_errado_e_recusado(monkeypatch):
 def test_websocket_com_token_correto_funciona(monkeypatch):
     monkeypatch.setattr(main.config, "KORA_ACCESS_TOKEN", "segredo-teste")
 
-    async def fake_perguntar_stream(mensagem, historico=None):
-        yield "ok"
-
-    monkeypatch.setattr(main.llm, "perguntar_stream", fake_perguntar_stream)
+    _fake_perguntar(monkeypatch, "ok")
 
     cliente = TestClient(main.app)
     with cliente.websocket_connect("/ws?token=segredo-teste") as websocket:

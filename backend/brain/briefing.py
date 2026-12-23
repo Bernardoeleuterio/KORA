@@ -6,9 +6,7 @@ dispositivos e pesquisavel pelas ferramentas de busca existentes (Etapa 4/17).
 
 Para a entrega em voz (Etapa 12), o texto ja gerado aqui e sintetizado
 diretamente por quem chama gerar_briefing() (ver POST /agente/briefing em
-main.py) — nao pedimos para o Gemini "achar" a nota de novo via Function
-Calling, porque o modo streaming (usado no /ws) nao suporta Function Calling
-(limitacao do SDK descrita na Etapa 8).
+main.py), sem pedir para o Gemini "achar" a nota de novo via Function Calling.
 
 Desde a Etapa 19, o briefing tambem inclui os compromissos do Google Agenda
 do dia — se GOOGLE_REFRESH_TOKEN nao estiver configurado ainda, essa parte

@@ -5,6 +5,7 @@ import time
 from collections import deque
 from typing import AsyncIterator
 
+import httpx
 from google import genai
 from google.genai import errors, types
 from openai import AsyncOpenAI, OpenAI
@@ -33,6 +34,19 @@ INSTRUCAO_SISTEMA_PADRAO = (
 # Salvaguarda local (nao e o limite oficial da cota do Gemini): evita que um
 # loop de erro ou uso intenso por voz dispare chamadas demais em pouco tempo.
 LIMITE_CHAMADAS_POR_MINUTO = 20
+
+# O SDK nao tem tempo limite por padrao: uma chamada sem resposta prenderia a
+# tela em "pensando" para sempre. A nova tentativa e por requisicao HTTP, entao
+# nao executa de novo as ferramentas ja chamadas. O 429 fica de fora porque
+# deve cair direto no fallback.
+OPCOES_HTTP = types.HttpOptions(
+    timeout=30_000,
+    retry_options=types.HttpRetryOptions(attempts=2, http_status_codes=[500, 502, 503, 504]),
+)
+
+
+class GeminiDemorouDemais(Exception):
+    """Levantada quando o Gemini nao responde dentro do tempo limite."""
 
 
 class LimiteDeUsoExcedido(Exception):
@@ -90,7 +104,7 @@ def _get_client() -> genai.Client:
     if _client is None:
         if not config.GEMINI_API_KEY:
             raise RuntimeError("GEMINI_API_KEY nao configurado")
-        _client = genai.Client(api_key=config.GEMINI_API_KEY)
+        _client = genai.Client(api_key=config.GEMINI_API_KEY, http_options=OPCOES_HTTP)
     return _client
 
 
@@ -209,6 +223,8 @@ def perguntar(
     conteudo = _montar_conteudo_gemini(pergunta, historico)
     try:
         resposta = client.models.generate_content(model=model, contents=conteudo, config=cfg)
+    except httpx.TimeoutException as erro:
+        raise GeminiDemorouDemais("O Gemini demorou demais para responder. Tente de novo.") from erro
     except errors.ClientError as erro:
         if not _eh_erro_de_cota(erro):
             raise

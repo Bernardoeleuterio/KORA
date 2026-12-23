@@ -311,6 +311,32 @@ def test_perguntar_cai_para_fallback_quando_cota_do_gemini_esgota(monkeypatch):
     ]
 
 
+def test_perguntar_avisa_quando_o_gemini_demora_demais(monkeypatch):
+    monkeypatch.setattr(llm, "_get_client", lambda: FakeClientComErro(llm.httpx.ReadTimeout("timed out")))
+
+    with pytest.raises(llm.GeminiDemorouDemais, match="demorou demais"):
+        llm.perguntar("oi")
+
+
+def test_cliente_real_tem_tempo_limite_e_tenta_de_novo(monkeypatch):
+    """Usa o SDK de verdade contra um transporte falso: so o primeiro envio expira."""
+    tentativas = []
+
+    def responder(requisicao):
+        tentativas.append(requisicao.extensions["timeout"]["read"])
+        if len(tentativas) == 1:
+            raise llm.httpx.ReadTimeout("timed out")
+        return llm.httpx.Response(200, json={"candidates": [{"content": {"role": "model", "parts": [{"text": "ola"}]}}]})
+
+    monkeypatch.setattr(llm.config, "GEMINI_API_KEY", "chave-fake")
+    monkeypatch.setattr(llm, "_client", None)
+    cliente = llm._get_client()
+    cliente._api_client._httpx_client = llm.httpx.Client(transport=llm.httpx.MockTransport(responder))
+
+    assert llm.perguntar("oi").text == "ola"
+    assert tentativas == [30, 30]
+
+
 def test_perguntar_propaga_erro_que_nao_e_de_cota(monkeypatch):
     monkeypatch.setattr(llm, "_get_client", lambda: FakeClientComErro(erro_nao_cota()))
 
