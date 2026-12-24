@@ -164,6 +164,10 @@ def _resolver_instrucao(system_instruction: str | None, pode_registrar: bool, fa
     return memoria.instrucao_com_memoria(instrucao, pode_registrar)
 
 
+def _com_contexto(instrucao: str | None, contexto: str) -> str | None:
+    return "\n\n".join(filter(None, [instrucao, contexto])) or None
+
+
 def _montar_conteudo_gemini(pergunta: str, historico: list[dict] | None) -> list[types.Content]:
     conteudo = [
         types.Content(role="model" if turno["papel"] == "kora" else "user", parts=[types.Part(text=turno["conteudo"])])
@@ -232,6 +236,7 @@ def perguntar(
     historico: list[dict] | None = None,
     foto: imagem.Foto | None = None,
     falada: bool = False,
+    contexto: str = "",
 ) -> types.GenerateContentResponse:
     """Envia uma pergunta ao Gemini (com Function Calling/Tools opcional) e retorna a resposta.
 
@@ -248,12 +253,15 @@ def perguntar(
 
     `foto` acompanha `pergunta`. O fallback so le texto: com foto nova, ele nem
     e chamado, para nao responder como se tivesse visto a imagem.
+
+    `contexto` vai no fim da instrucao de sistema, so nesta pergunta.
     """
     uso.registrar_chamada()
 
     client = _get_client()
     cfg = types.GenerateContentConfig(
-        tools=tools, system_instruction=_resolver_instrucao(system_instruction, bool(tools), falada)
+        tools=tools,
+        system_instruction=_com_contexto(_resolver_instrucao(system_instruction, bool(tools), falada), contexto),
     )
     conteudo = _montar_conteudo_gemini(pergunta, historico)
     if foto:
@@ -280,7 +288,7 @@ def perguntar(
                 MODELO_FALLBACK,
             )
         logger.warning("Gemini indisponivel (cota excedida); usando fallback %s", MODELO_FALLBACK)
-        instrucao = _resolver_instrucao(system_instruction, False, falada)
+        instrucao = _com_contexto(_resolver_instrucao(system_instruction, False, falada), contexto)
         if foto:
             instrucao = "\n\n".join(filter(None, [instrucao, imagem.INSTRUCAO_SEM_VER_A_FOTO]))
         return _perguntar_fallback(pergunta, instrucao, historico)

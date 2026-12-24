@@ -3,7 +3,7 @@
 from urllib.parse import quote
 
 from backend import config
-from backend.brain import confirmacao, opcoes
+from backend.brain import confirmacao, lembretes, opcoes
 
 MAX_NOTAS_POR_BUSCA = 5
 
@@ -62,7 +62,18 @@ def descrever(nome: str, args: dict, resultado: object) -> list[dict]:
     if nome == opcoes.NOME_DA_FERRAMENTA:
         # Os proprios botoes ja aparecem na tela.
         return []
+    if nome == "criar_lembrete_por_assunto" and isinstance(resultado, dict):
+        return [_acao("🔔", f"Criou um lembrete sobre {resultado.get('criado', '')}", lembretes.NOTA)]
+    if nome == "listar_lembretes":
+        return [_acao("🔔", "Consultou os lembretes", lembretes.NOTA)]
+    if nome == "concluir_lembrete" and isinstance(resultado, dict):
+        verbo = "Cancelou" if resultado.get("situacao") == lembretes.CANCELADO else "Concluiu"
+        return [_acao("🔔", f"{verbo} o lembrete “{resultado.get('lembrar', '')}”", lembretes.NOTA)]
     return [_acao("⚙️", nome)]
+
+
+def lembrou(texto: str) -> dict:
+    return _acao("🔔", f"Lembrou: {texto}", lembretes.NOTA)
 
 
 def listar(resposta) -> list[dict]:

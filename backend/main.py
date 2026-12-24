@@ -14,7 +14,19 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from backend import config
-from backend.brain import acoes, briefing, busca_semantica, confirmacao, historico, imagem, llm, opcoes, painel, tools
+from backend.brain import (
+    acoes,
+    briefing,
+    busca_semantica,
+    confirmacao,
+    historico,
+    imagem,
+    lembretes,
+    llm,
+    opcoes,
+    painel,
+    tools,
+)
 from backend.voice import tts
 
 logger = logging.getLogger("kora.servidor")
@@ -83,28 +95,59 @@ def _perguntar_ao_gemini(
     extras = {"foto": foto} if foto else {}
     if falada:
         extras["falada"] = True
+    do_assunto = lembretes.para_mensagem(mensagem)
+    if do_assunto:
+        extras["contexto"] = lembretes.contexto(do_assunto)
     turnos_anteriores = historico.carregar_recentes()
     # O texto dentro de uma foto e de terceiros: gravar algo a partir dela pede o "sim" do usuario.
     with confirmacao.novo_turno(desconfiar or foto is not None) as turno:
-        resposta = llm.perguntar(mensagem, tools=tools.FERRAMENTAS, historico=turnos_anteriores, **extras)
+        try:
+            resposta = llm.perguntar(mensagem, tools=tools.FERRAMENTAS, historico=turnos_anteriores, **extras)
+        except Exception as erro:
+            if not _acoes_feitas(turno):
+                raise
+            logger.warning("O Gemini falhou depois de uma acao concluida (%s)", type(erro).__name__)
+            resposta = None
+    if _acoes_feitas(turno) and (resposta is None or getattr(resposta, "sem_ferramentas", False)):
+        # O fallback nao sabe o que ja foi feito e poderia negar: o usuario pediria de novo.
+        return _contar_o_que_foi_feito(turno)
     if foto_nova:
         # So depois da resposta: uma foto que o Gemini recusa nao pode estragar as proximas mensagens.
         imagem.lembrar(foto_nova)
     pedido = confirmacao.concluir_turno(turno)
     texto, itens = opcoes.ler(resposta)
+    lembrados = []
+    if texto and do_assunto:
+        texto, lembrados = lembretes.completar_resposta(texto, do_assunto)
     if pedido:
         # Uma pergunta por vez: so a da confirmacao aparece.
-        texto, itens = pedido.perguntar_depois_de(resposta.text), []
+        texto, itens = pedido.perguntar_depois_de(texto), []
     aviso = None
     if getattr(resposta, "sem_ferramentas", False):
         aviso = AVISO_SEM_FOTO if foto else AVISO_SEM_FERRAMENTAS
     return Resposta(
         # O Gemini pode terminar sem texto depois de usar ferramentas.
         texto=texto or RESPOSTA_VAZIA,
-        acoes=acoes.listar(resposta),
+        acoes=acoes.listar(resposta) + [acoes.lembrou(lembrete.texto) for lembrete in lembrados],
         aviso=aviso,
         confirmacao=pedido.para_tela() if pedido else None,
         opcoes={"itens": itens, "de_terceiros": turno.tem_texto_de_terceiros} if itens else None,
+    )
+
+
+def _acoes_feitas(turno: confirmacao.Turno) -> list[dict]:
+    return [acao for feita in turno.feitas for acao in acoes.descrever(*feita)]
+
+
+def _contar_o_que_foi_feito(turno: confirmacao.Turno) -> Resposta:
+    feitas = _acoes_feitas(turno)
+    resumo = "; ".join(acao["texto"][0].lower() + acao["texto"][1:] for acao in feitas)
+    texto = f"Isto já foi feito: {resumo}. O Gemini parou antes de eu terminar a resposta, mas não precisa pedir de novo."
+    pedido = confirmacao.concluir_turno(turno)
+    return Resposta(
+        texto=pedido.perguntar_depois_de(texto) if pedido else texto,
+        acoes=feitas,
+        confirmacao=pedido.para_tela() if pedido else None,
     )
 
 

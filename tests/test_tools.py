@@ -204,4 +204,7 @@ def test_ferramentas_registra_todas_as_funcoes():
         tools.opcoes.mostrar_opcoes,
         tools.ver_ultimas_mudancas,
         tools.desfazer_ultima_mudanca,
+        tools.criar_lembrete_por_assunto,
+        tools.listar_lembretes,
+        tools.concluir_lembrete,
     ]

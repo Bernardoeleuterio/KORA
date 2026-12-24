@@ -13,7 +13,6 @@ const botaoVoz = document.getElementById("botao-voz");
 const statusConexao = document.getElementById("status-conexao");
 const canvasOrbe = document.getElementById("orbe");
 const legenda = document.getElementById("legenda");
-const orbe = new OrbeVisualizer(canvasOrbe);
 
 // O navegador pode bloquear o armazenamento, ou ele pode estar cheio: a tela segue sem ele.
 function lerGuardado(area, chave) {
@@ -33,6 +32,15 @@ function guardar(area, chave, valor) {
         console.warn("Armazenamento indisponivel:", erro);
     }
 }
+
+// Quem aparece no centro: "holograma" ou "robo". Abrir a pagina com ?figura=robo troca e fica guardado.
+function figuraEscolhida() {
+    const pedida = new URLSearchParams(window.location.search).get("figura");
+    if (["holograma", "robo"].includes(pedida)) guardar("localStorage", "kora_figura", pedida);
+    return lerGuardado("localStorage", "kora_figura") || "holograma";
+}
+
+const orbe = new OrbeVisualizer(canvasOrbe, { figura: figuraEscolhida() });
 
 // Token de acesso: pedido uma vez e guardado no navegador. Se o servidor nao
 // exigir token (KORA_ACCESS_TOKEN nao configurado), o valor vazio e ignorado.

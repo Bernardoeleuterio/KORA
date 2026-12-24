@@ -69,6 +69,8 @@ class Turno:
     acoes: list[Acao] = field(default_factory=list)
     # Horarios com conflito que o usuario ainda nao conhece (ver agenda.py).
     conflitos_novos: set[tuple] = field(default_factory=set)
+    # O que ja mudou de verdade neste turno: (ferramenta, argumentos, resultado).
+    feitas: list[tuple[str, dict, object]] = field(default_factory=list)
 
 
 @dataclass
@@ -170,11 +172,16 @@ def exige_confirmacao(descrever: Callable[..., dict], conferir: Callable[..., di
         @functools.wraps(ferramenta)
         def executar_ou_pedir(*args, **kwargs):
             turno = _turno.get()
-            if turno is None or not turno.tem_texto_de_terceiros:
+            if turno is None:
                 return ferramenta(*args, **kwargs)
             ligados = inspect.signature(ferramenta).bind(*args, **kwargs)
             ligados.apply_defaults()
             argumentos = dict(ligados.arguments)
+            if not turno.tem_texto_de_terceiros:
+                resultado = ferramenta(*args, **kwargs)
+                if not foi_recusada(resultado):
+                    turno.feitas.append((ferramenta.__name__, argumentos, resultado))
+                return resultado
             if not any(a.nome == ferramenta.__name__ and a.argumentos == argumentos for a in turno.acoes):
                 recusa = conferir(**argumentos) if conferir else None
                 if recusa:

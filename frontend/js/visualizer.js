@@ -1,14 +1,14 @@
-// O nucleo da KORA: um corpo de particulas com veios (WebGL), dentro de um
-// hexagono e de um mostrador de 24 horas com os compromissos do dia (2D).
+// O centro da tela: a figura da KORA (figura.js) dentro de um mostrador de 24 horas com os compromissos do dia (2D).
 class OrbeVisualizer {
     static ESTADOS = {
         ocioso: { cor: [224, 57, 60], quente: [255, 176, 150], forma: 0.55, agito: 0.05, giro: 0.35 },
         ouvindo: { cor: [255, 125, 110], quente: [255, 238, 232], forma: 0.35, agito: 0.3, giro: 0.5 },
         pensando: { cor: [255, 74, 58], quente: [255, 206, 170], forma: 1.0, agito: 0.35, giro: 2.4 },
-        falando: { cor: [255, 58, 50], quente: [255, 186, 96], forma: 0.8, agito: 0.85, giro: 0.9 },
+        falando: { cor: [255, 58, 50], quente: [255, 186, 128], forma: 0.8, agito: 0.85, giro: 0.9 },
     };
 
-    constructor(canvas) {
+    // figura: "holograma" ou "robo" (ver figura.js)
+    constructor(canvas, { figura = "holograma" } = {}) {
         this.canvas = canvas;
         this.ctx = canvas.getContext("2d");
         this.atual = structuredClone(OrbeVisualizer.ESTADOS.ocioso);
@@ -19,7 +19,22 @@ class OrbeVisualizer {
         this.relogio = 0;
         this.ultimo = 0;
         this.parado = matchMedia("(prefers-reduced-motion: reduce)");
-        this._prepararParticulas();
+        this.figura = null;
+        // Montar a figura leva um instante: a tela aparece antes e ela entra em seguida.
+        requestAnimationFrame(() => setTimeout(() => { this.figura = new FiguraKora(figura); }, 0));
+        this.vida = { boca: 0, resp: 0, calor: 0.1, abre: 0.86, olhar: [0, 0], giro: [0, 0, 0] };
+        this.surgir = 0;
+        this.mira = [0, 0];
+        this.abertura = 0.86;
+        this.proximaPiscada = 2.5;
+        if (matchMedia("(hover: hover)").matches) {
+            window.addEventListener("pointermove", (e) => {
+                const r = canvas.getBoundingClientRect();
+                const perto = (d, tamanho) => Math.max(-1, Math.min(1, d / tamanho));
+                this.mira = [perto(e.clientX - r.left - r.width / 2, innerWidth / 2), -perto(e.clientY - r.top - r.height * 0.42, innerHeight / 2)];
+            }, { passive: true });
+            document.addEventListener("pointerleave", () => { this.mira = [0, 0]; });
+        }
         this.setEstado("ocioso");
         new ResizeObserver(() => this._ajustarTamanho()).observe(canvas);
         this._ajustarTamanho();
@@ -36,70 +51,6 @@ class OrbeVisualizer {
         this.lado = this.canvas.clientWidth;
         this.canvas.width = this.canvas.height = Math.round(this.lado * dpr);
         this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        if (this.gl) {
-            this.gl.canvas.width = this.gl.canvas.height = Math.round(this.lado * dpr);
-            this.gl.viewport(0, 0, this.gl.canvas.width, this.gl.canvas.height);
-        }
-    }
-
-    _prepararParticulas() {
-        const gl = document.createElement("canvas").getContext("webgl", { alpha: true, antialias: false });
-        if (!gl) return;
-        const ruido = `
-        vec4 perm(vec4 x){return mod(((x*34.)+1.)*x,289.);}
-        float ruido(vec3 v){const vec2 C=vec2(1./6.,1./3.);vec3 i=floor(v+dot(v,C.yyy));vec3 x0=v-i+dot(i,C.xxx);
-        vec3 g=step(x0.yzx,x0.xyz);vec3 l=1.-g;vec3 i1=min(g,l.zxy);vec3 i2=max(g,l.zxy);
-        vec3 x1=x0-i1+C.xxx;vec3 x2=x0-i2+C.yyy;vec3 x3=x0-.5;i=mod(i,289.);
-        vec4 p=perm(perm(perm(i.z+vec4(0.,i1.z,i2.z,1.))+i.y+vec4(0.,i1.y,i2.y,1.))+i.x+vec4(0.,i1.x,i2.x,1.));
-        vec4 j=p-49.*floor(p/49.);vec4 x_=floor(j/7.);vec4 y_=floor(j-7.*x_);
-        vec4 x=x_*2./7.+.5/7.-1.;vec4 y=y_*2./7.+.5/7.-1.;vec4 h=1.-abs(x)-abs(y);
-        vec4 b0=vec4(x.xy,y.xy);vec4 b1=vec4(x.zw,y.zw);vec4 s0=floor(b0)*2.+1.;vec4 s1=floor(b1)*2.+1.;vec4 sh=-step(h,vec4(0.));
-        vec4 a0=b0.xzyw+s0.xzyw*sh.xxyy;vec4 a1=b1.xzyw+s1.xzyw*sh.zzww;
-        vec3 p0=vec3(a0.xy,h.x);vec3 p1=vec3(a0.zw,h.y);vec3 p2=vec3(a1.xy,h.z);vec3 p3=vec3(a1.zw,h.w);
-        vec4 n=1.79284291400159-.85373472095314*vec4(dot(p0,p0),dot(p1,p1),dot(p2,p2),dot(p3,p3));
-        p0*=n.x;p1*=n.y;p2*=n.z;p3*=n.w;vec4 m=max(.6-vec4(dot(x0,x0),dot(x1,x1),dot(x2,x2),dot(x3,x3)),0.);m=m*m;
-        return 42.*dot(m*m,vec4(dot(p0,x0),dot(p1,x1),dot(p2,x2),dot(p3,x3)));}`;
-        const vertice = `attribute vec3 p;uniform float t,forma,agito,escala;varying float brilho,veio;${ruido}
-        void main(){
-            float d=1.+ruido(p*1.05+t*.22)*.26*forma+ruido(p*2.6-t*.55)*.12*agito;
-            veio=pow(1.-abs(ruido(p*1.7+vec3(0.,t*.10,t*.07))),16.)+.6*pow(1.-abs(ruido(p*3.4-t*.09)),20.);
-            float a=t*.16,b=.42;vec3 q=p*d;
-            q=vec3(q.x*cos(a)+q.z*sin(a),q.y,q.z*cos(a)-q.x*sin(a));
-            q=vec3(q.x,q.y*cos(b)-q.z*sin(b),q.y*sin(b)+q.z*cos(b));
-            float frente=q.z*.5+.5;float borda=pow(1.-min(abs(q.z)/d,1.),3.);
-            brilho=(.10+veio*.85)*mix(.22,1.,frente)+borda*.34;
-            gl_Position=vec4(q.xy*.335,0.,1.);gl_PointSize=(1.5+veio*1.5)*escala;}`;
-        const fragmento = `precision mediump float;uniform vec3 cor,quente;varying float brilho,veio;
-        void main(){float r=length(gl_PointCoord-.5)*2.;float a=smoothstep(1.,.1,r)*brilho;
-            gl_FragColor=vec4(mix(cor,quente,clamp(veio*.75,0.,.9))*a,a);}`;
-        const programa = gl.createProgram();
-        for (const [tipo, codigo] of [[gl.VERTEX_SHADER, vertice], [gl.FRAGMENT_SHADER, fragmento]]) {
-            const s = gl.createShader(tipo);
-            gl.shaderSource(s, codigo);
-            gl.compileShader(s);
-            gl.attachShader(programa, s);
-        }
-        gl.linkProgram(programa);
-        if (!gl.getProgramParameter(programa, gl.LINK_STATUS)) return;
-        gl.useProgram(programa);
-
-        this.quantas = innerWidth < 960 ? 9000 : 18000;
-        const pontos = new Float32Array(this.quantas * 3);
-        for (let i = 0; i < this.quantas; i++) {
-            const y = 1 - (2 * (i + 0.5)) / this.quantas;
-            const r = Math.sqrt(1 - y * y);
-            const a = i * 2.399963;
-            pontos.set([Math.cos(a) * r, y, Math.sin(a) * r], i * 3);
-        }
-        gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
-        gl.bufferData(gl.ARRAY_BUFFER, pontos, gl.STATIC_DRAW);
-        const lugar = gl.getAttribLocation(programa, "p");
-        gl.enableVertexAttribArray(lugar);
-        gl.vertexAttribPointer(lugar, 3, gl.FLOAT, false, 0, 0);
-        gl.enable(gl.BLEND);
-        gl.blendFunc(gl.ONE, gl.ONE);
-        this.uniforme = Object.fromEntries(["t", "forma", "agito", "escala", "cor", "quente"].map((n) => [n, gl.getUniformLocation(programa, n)]));
-        this.gl = gl;
     }
 
     _animar(agora) {
@@ -118,6 +69,7 @@ class OrbeVisualizer {
         const fala = Math.abs(Math.sin(t * 7.3) * Math.sin(t * 2.9 + 1)) * 0.8 + 0.2 * Math.abs(Math.sin(t * 17));
         const nivel = this.nivelReal ?? (this.estado === "falando" || this.estado === "ouvindo" ? fala : 0);
         this.nivel += (nivel - this.nivel) * Math.min(1, passo * 14);
+        this._viver(passo);
         if (this.lado) this._desenhar();
         requestAnimationFrame((x) => this._animar(x));
     }
@@ -205,37 +157,48 @@ class OrbeVisualizer {
                 ctx.stroke();
             }
         }
-        for (const [giro, a] of [[0.12, 0.55], [-0.09, 0.28]]) {
-            ctx.beginPath();
-            for (let i = 0; i < 6; i++) {
-                const q = fase * giro + (i * Math.PI) / 3 + Math.PI / 6;
-                ctx.lineTo(c + Math.cos(q) * c * 0.475, c + Math.sin(q) * c * 0.475);
-            }
-            ctx.closePath();
-            ctx.lineWidth = fino;
-            ctx.strokeStyle = cor(a);
-            ctx.stroke();
-        }
+        this._desenharFigura();
+    }
 
-        if (this.gl) {
-            const { gl, uniforme: u, atual } = this;
-            const tom = (x) => x.map((v) => v / 255);
-            gl.clearColor(0, 0, 0, 0);
-            gl.clear(gl.COLOR_BUFFER_BIT);
-            gl.uniform1f(u.t, this.relogio + fase * 0.8);
-            gl.uniform1f(u.forma, atual.forma);
-            gl.uniform1f(u.agito, atual.agito * (0.4 + nivel) + this.extra * 0.6);
-            gl.uniform1f(u.escala, (gl.canvas.width / 900) * (this.quantas < 10000 ? 1.35 : 1.1) + 0.35);
-            gl.uniform3fv(u.cor, tom(atual.cor));
-            gl.uniform3fv(u.quente, tom(atual.quente));
-            gl.drawArrays(gl.POINTS, 0, this.quantas);
-            ctx.save();
-            ctx.globalCompositeOperation = "lighter";
-            const z = 1 + nivel * 0.05 + this.extra * 0.08;
-            ctx.translate(c, c);
-            ctx.scale(z, z);
-            ctx.drawImage(gl.canvas, -c, -c, lado, lado);
-            ctx.restore();
-        }
+    _desenharFigura() {
+        if (!this.figura?.pronta) return;
+        const { ctx, lado } = this;
+        const v = this.vida;
+        const tom = (x) => x.map((k) => k / 255);
+        const imagem = this.figura.desenhar(this.canvas.width, { ...v, perto: Math.max(0, Math.min(1, (330 - lado) / 90)), t: this.relogio + this.fase * 0.6, nivel: this.nivel, cor: tom(this.atual.cor), quente: tom(this.atual.quente) });
+        ctx.save();
+        ctx.globalAlpha = this.surgir;
+        ctx.imageSmoothingQuality = "high";
+        ctx.drawImage(imagem, 0, 0, lado, lado);
+        ctx.restore();
+    }
+
+    // Respira, pisca, olha e mexe a boca; tudo parte do estado e do nivel da voz.
+    _viver(passo) {
+        const v = this.vida;
+        const t = this.relogio;
+        if (this.figura?.pronta) this.surgir = Math.min(1, this.surgir + passo * 2.5);
+        const e = this.estado;
+        const quieto = this.parado.matches ? 0.15 : 1;
+        const ir = (de, para, rapidez) => de + (para - de) * (1 - Math.exp(-passo * rapidez));
+        v.resp = Math.sin(t * 1.25) * quieto;
+        this.proximaPiscada -= passo;
+        if (this.proximaPiscada < -0.17) this.proximaPiscada = 2.6 + Math.random() * 3.6;
+        const fechado = this.proximaPiscada < 0 && !this.parado.matches ? Math.sin((-this.proximaPiscada / 0.17) * Math.PI) : 0;
+        this.abertura = ir(this.abertura, { ocioso: 0.86, ouvindo: 0.99, pensando: 0.8, falando: 0.92 }[e], 5);
+        v.abre = this.abertura * (1 - fechado);
+        const mira = e === "pensando" ? [Math.sin(t * 0.9) * 0.7, 0.75 + Math.sin(t * 0.6) * 0.15] : this.mira;
+        v.olhar[0] = ir(v.olhar[0], mira[0] * 0.03 * quieto, 7);
+        v.olhar[1] = ir(v.olhar[1], mira[1] * 0.017 * quieto, 7);
+        const pose = { ocioso: [0.02, 0, 0], ouvindo: [0.05, 0.1, -0.085], pensando: [-0.07, 0.16, 0.035], falando: [0.02, 0, 0] }[e];
+        const vivo = e === "falando" ? 1.8 : 1;
+        const alvo = [
+            pose[0] - mira[1] * 0.06 + Math.sin(t * 0.62) * 0.012 * vivo + (e === "falando" ? this.nivel * 0.03 : 0),
+            pose[1] + mira[0] * 0.16 + Math.sin(t * 0.43 + 1) * 0.03 * vivo,
+            pose[2] + Math.sin(t * 0.37) * 0.012 * vivo,
+        ];
+        for (let i = 0; i < 3; i++) v.giro[i] = ir(v.giro[i], alvo[i] * (i === 2 ? 1 : quieto || 1), 3);
+        v.boca = ir(v.boca, e === "falando" ? Math.min(1, this.nivel * 1.15) : 0, 18);
+        v.calor = ir(v.calor, { ocioso: 0.1, ouvindo: 0.35, pensando: 0.95, falando: 0.65 }[e], 3);
     }
 }

@@ -1,6 +1,7 @@
 """Desfazer, com repositorios git de verdade (remoto bare local) e uma agenda falsa com lixeira."""
 
 import copy
+import threading
 from collections import OrderedDict, deque
 
 import git
@@ -10,7 +11,7 @@ from googleapiclient.errors import HttpError
 from test_confirmacao import Mundo, _modelo
 
 from backend import main
-from backend.brain import acoes, confirmacao, desfazer, google_agenda, memoria, obsidian_tool, tools
+from backend.brain import acoes, confirmacao, desfazer, google_agenda, lembretes, memoria, obsidian_tool, tools
 
 EU = {"email": "eu@example.com", "self": True}
 
@@ -417,6 +418,31 @@ def test_sem_git_explica_e_a_agenda_continua_funcionando(monkeypatch, tmp_path, 
     _criar()
     assert tools.desfazer_ultima_mudanca()["feito"] == "Desfez a criação do evento Dentista"
     assert agenda.ativos() == []
+
+
+def test_aviso_automatico_de_lembrete_nao_e_a_ultima_mudanca(cofre):
+    tools.criar_lembrete_por_assunto(["TCC"], "perguntar a data da banca")
+    tools.criar_ou_editar_nota("nota.md", "da KORA\n")
+    lembretes.completar_resposta("Boa sorte!", lembretes.para_mensagem("Avancei no TCC"))
+    for tarefa in threading.enumerate():
+        if tarefa.name == "kora-lembretes":
+            tarefa.join(30)
+    assert "Avisos: 1" in cofre.ler(lembretes.NOTA)
+
+    # O aviso foi o ultimo commit, mas "desfaz isso" vale para o que o usuario pediu.
+    assert tools.desfazer_ultima_mudanca()["nota"] == "nota.md"
+    assert "Avisos: 1" in cofre.ler(lembretes.NOTA)
+    with pytest.raises(desfazer.NaoDaParaDesfazer, match="cancelar o lembrete"):
+        tools.desfazer_ultima_mudanca()
+
+
+def test_desfazer_espera_a_gravacao_em_andamento(cofre, monkeypatch):
+    tools.criar_ou_editar_nota("nota.md", "da KORA\n")
+    monkeypatch.setattr(obsidian_tool, "MAX_ESPERA_ESCRITA", 0.1)
+
+    with obsidian_tool.escrevendo(), pytest.raises(desfazer.NaoDaParaDesfazer, match="salvando outra nota"):
+        tools.desfazer_ultima_mudanca()
+    assert cofre.ler("nota.md") == "da KORA\n"
 
 
 # --- Agenda ------------------------------------------------------------------

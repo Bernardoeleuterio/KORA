@@ -14,6 +14,7 @@ from backend.brain import (
     desfazer,
     google_agenda,
     horarios,
+    lembretes,
     memoria,
     obsidian_tool,
     opcoes,
@@ -381,6 +382,42 @@ def desfazer_ultima_mudanca(referencia: str = "") -> dict:
     return resultado
 
 
+@confirmacao.exige_confirmacao(lembretes.descrever_novo)
+def criar_lembrete_por_assunto(assuntos: list[str], lembrar: str) -> dict:
+    """Guarda algo para lembrar o Bernardo na proxima vez que ele falar de um assunto.
+
+    Use so quando ele pedir, ex: "quando eu falar do TCC, me lembra de perguntar a data da banca".
+    NAO serve para data ou hora ("me lembra amanha as 9h"): nesse caso use criar_evento_agenda.
+
+    Args:
+        assuntos: 1 a 4 formas de dizer o assunto, a principal primeiro, ex: ["TCC", "trabalho de conclusao"].
+            So nomes especificos: palavras comuns, como "dia" ou "trabalho", avisariam fora de hora.
+        lembrar: o que lembrar, em uma frase curta, com as palavras dele, ex: "perguntar a data da banca".
+    """
+    return lembretes.criar(assuntos, lembrar)
+
+
+def listar_lembretes(assunto: str = "") -> list[dict]:
+    """Lista os lembretes por assunto. Compromissos com data e hora ficam em listar_eventos_agenda.
+
+    Args:
+        assunto: mostra so os lembretes ativos desse assunto; deixe vazio para ver todos.
+    """
+    return lembretes.listar(assunto)
+
+
+@confirmacao.exige_confirmacao(lembretes.descrever_fim)
+def concluir_lembrete(assunto: str, lembrar: str = "", cancelar: bool = False) -> dict:
+    """Encerra um lembrete por assunto, quando o Bernardo disser que ja resolveu ou que nao quer mais.
+
+    Args:
+        assunto: assunto do lembrete, ex: "TCC".
+        lembrar: o que o lembrete diz; so precisa se houver mais de um nesse assunto.
+        cancelar: true se ele desistiu do lembrete; false se ja resolveu.
+    """
+    return lembretes.concluir(assunto, lembrar, cancelar)
+
+
 FERRAMENTAS = [
     ler_nota,
     ler_secao_da_nota,
@@ -399,4 +436,7 @@ FERRAMENTAS = [
     opcoes.mostrar_opcoes,
     ver_ultimas_mudancas,
     desfazer_ultima_mudanca,
+    criar_lembrete_por_assunto,
+    listar_lembretes,
+    concluir_lembrete,
 ]

@@ -3,6 +3,7 @@
 import inspect
 import threading
 import time
+import types as tipos
 from collections import OrderedDict
 
 import pytest
@@ -432,6 +433,8 @@ def test_nome_do_evento_nao_leva_marcacao_nem_texto_longo_para_a_pergunta():
         tools.mudar_evento_agenda,
         tools.remover_evento_agenda,
         tools.registrar_memoria,
+        tools.criar_lembrete_por_assunto,
+        tools.concluir_lembrete,
     ],
 )
 def test_gemini_ve_a_ferramenta_como_antes(ferramenta):
@@ -442,3 +445,39 @@ def test_gemini_ve_a_ferramenta_como_antes(ferramenta):
     assert types.FunctionDeclaration.from_callable(
         client=cliente, callable=ferramenta
     ) == types.FunctionDeclaration.from_callable(client=cliente, callable=original)
+
+
+def _gemini_que_para(monkeypatch, *chamadas, erro=None):
+    """O modelo chama as ferramentas e para: com `erro`, levanta; sem, quem responde e o fallback."""
+
+    def perguntar(mensagem, **extras):
+        for nome, args in chamadas:
+            getattr(tools, nome)(**args)
+        if erro:
+            raise erro
+        return tipos.SimpleNamespace(text="Não tenho acesso à agenda.", sem_ferramentas=True)
+
+    monkeypatch.setattr(main.llm, "perguntar", perguntar)
+
+
+@pytest.mark.parametrize("erro", [None, RuntimeError("tempo esgotado")])
+def test_gemini_que_para_depois_de_agir_nao_esconde_o_que_foi_feito(mundo, monkeypatch, erro):
+    _gemini_que_para(monkeypatch, CRIAR_EVENTO, erro=erro)
+
+    resposta = main._responder("marca a consulta")
+
+    assert mundo.feito == [("criar", "Consulta")]
+    assert resposta.texto.startswith("Isto já foi feito: criou o evento Consulta")
+    assert [acao["texto"] for acao in resposta.acoes] == ["Criou o evento Consulta"]
+    assert (resposta.aviso, resposta.confirmacao) == (None, None)
+
+
+def test_gemini_que_para_sem_ter_mudado_nada_continua_como_antes(mundo, monkeypatch):
+    _gemini_que_para(monkeypatch, LISTAR)
+    assert main._responder("o que tenho hoje?").aviso == main.AVISO_SEM_FERRAMENTAS
+
+    # Depois do convite, a trava so deixa pedir: nada foi feito.
+    _gemini_que_para(monkeypatch, LISTAR, SALVAR_NOTA, erro=RuntimeError("tempo esgotado"))
+    with pytest.raises(RuntimeError):
+        main._responder("o que tenho hoje?")
+    assert mundo.feito == []

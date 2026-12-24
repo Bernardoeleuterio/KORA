@@ -1,7 +1,9 @@
 """Leitura, escrita e sincronizacao via Git de notas do Vault do Obsidian."""
 
 import fnmatch
-from collections.abc import Callable
+import threading
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 import git
@@ -13,9 +15,24 @@ from backend import config
 # usuario: e assim que desfazer.py separa o que ela gravou do que ele escreveu.
 AUTOR_KORA = git.Actor("KORA", "kora@localhost")
 
+# Duas escritas ao mesmo tempo disputariam o Git: ha gravacoes em segundo plano (ver lembretes.py).
+_trava_escrita = threading.Lock()
+MAX_ESPERA_ESCRITA = 60
+
 
 class VaultError(Exception):
     """Erro de configuracao ou tentativa de acesso fora do Vault."""
+
+
+@contextmanager
+def escrevendo() -> Iterator[None]:
+    """Uma escrita por vez no Vault. Nao e reentrante: transform_note ja passa por aqui."""
+    if not _trava_escrita.acquire(timeout=MAX_ESPERA_ESCRITA):
+        raise VaultError("Outra gravacao no Vault ainda nao terminou")
+    try:
+        yield
+    finally:
+        _trava_escrita.release()
 
 
 def _get_vault_root(vault_path: str | None = None) -> Path:
@@ -151,14 +168,15 @@ def transform_note(
     em outro aparelho.
     """
     root, target = _resolve_path(relative_path, vault_path)
-    _git_pull_rebase(root)
+    with escrevendo():
+        _git_pull_rebase(root)
 
-    ja_existia = target.is_file()
-    target.parent.mkdir(parents=True, exist_ok=True)
-    atual = target.read_text(encoding="utf-8") if ja_existia else ""
-    target.write_text(transformar(atual), encoding="utf-8")
+        ja_existia = target.is_file()
+        target.parent.mkdir(parents=True, exist_ok=True)
+        atual = target.read_text(encoding="utf-8") if ja_existia else ""
+        target.write_text(transformar(atual), encoding="utf-8")
 
-    acao = "atualiza" if ja_existia else "cria"
-    mensagem = commit_message or f"docs: {acao} nota {relative_path}"
-    _git_commit_and_push(root, target, mensagem)
+        acao = "atualiza" if ja_existia else "cria"
+        mensagem = commit_message or f"docs: {acao} nota {relative_path}"
+        _git_commit_and_push(root, target, mensagem)
     return target

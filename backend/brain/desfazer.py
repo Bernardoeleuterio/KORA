@@ -26,7 +26,7 @@ from pathlib import Path
 import git
 from googleapiclient.errors import HttpError
 
-from backend.brain import busca_semantica, confirmacao, google_agenda, memoria, obsidian_tool
+from backend.brain import busca_semantica, confirmacao, google_agenda, lembretes, memoria, obsidian_tool
 
 logger = logging.getLogger("kora.desfazer")
 
@@ -66,6 +66,8 @@ class Mudanca:
     nivel: int = 0
     desfeita: bool = False
     impedimento: str | None = None
+    # Gravada sozinha, sem o usuario pedir (o aviso de um lembrete): nunca e "a ultima mudanca".
+    automatica: bool = False
 
     def acao(self) -> str:
         return f"{'refazer' if self.nivel % 2 else 'desfazer'} {self.rotulo}"
@@ -151,6 +153,7 @@ def _mudancas_nas_notas(repo: git.Repo | None) -> list[Mudanca]:
                 depois=depois,
                 caminho=caminho,
                 desfaz=f"nota-{marca.strip()[:12]}" if marca.strip() else None,
+                automatica=assunto == lembretes.MENSAGEM_AVISO,
                 impedimento="essa gravação mexeu em mais de um arquivo" if len(arquivos) > 1 else None,
             )
         )
@@ -167,6 +170,8 @@ def _conferir_nota(repo: git.Repo, mudanca: Mudanca) -> None:
     nome = caminho.removesuffix(".md")
     da_nota = [m for m in _ligar(_mudancas_nas_notas(repo)) if m.caminho == caminho]
     mais_novas = da_nota[: [m.referencia for m in da_nota].index(mudanca.referencia)]
+    if any(m.automatica for m in mais_novas):
+        raise NaoDaParaDesfazer("Não desfiz: esse lembrete já foi avisado depois da mudança. Dá para cancelar o lembrete.")
     if any(not m.desfeita and not m.desfaz for m in mais_novas):
         raise NaoDaParaDesfazer(
             f"Não desfiz: eu mesma fiz outra mudança mais recente na nota {nome}. É preciso desfazer aquela primeiro."
@@ -198,6 +203,15 @@ def _criar_commit(repo: git.Repo, mudanca: Mudanca) -> str:
         return repo.git.commit_tree(
             arvore, "-p", "HEAD", "-m", f"revert: kora vai {mudanca.acao()}", "-m", f"{MARCA}: {alvo}"
         )
+
+
+@contextmanager
+def _vez_de_escrever() -> Iterator[None]:
+    try:
+        with obsidian_tool.escrevendo():
+            yield
+    except obsidian_tool.VaultError:
+        raise NaoDaParaDesfazer("Nada foi desfeito: ainda estou salvando outra nota. Tente de novo em instantes.") from None
 
 
 def _desfazer_nota(referencia: str) -> dict:
@@ -406,7 +420,8 @@ def _repo_atualizado() -> git.Repo | None:
     repo = _abrir_repo()
     if repo is not None:
         try:
-            _sincronizar(repo)
+            with _vez_de_escrever():
+                _sincronizar(repo)
         except NaoDaParaDesfazer:
             # Ainda da para listar e para desfazer um evento; a nota tenta de novo e explica o motivo.
             pass
@@ -416,7 +431,7 @@ def _repo_atualizado() -> git.Repo | None:
 def listar() -> tuple[list[dict], list[Mudanca]]:
     """As ultimas mudancas da KORA prontas para o modelo, e as mesmas como Mudanca."""
     repo = _repo_atualizado()
-    mudancas = _todas(repo)[:MAX_NA_LISTA]
+    mudancas = [mudanca for mudanca in _todas(repo) if not mudanca.automatica][:MAX_NA_LISTA]
     itens = []
     for mudanca in mudancas:
         texto = mudanca.rotulo
@@ -463,7 +478,7 @@ def escolher(referencia: str = "") -> Mudanca:
     """A mudanca pedida ou, sem referencia, a ultima que ainda vale (um desfazer nunca e escolhido sozinho)."""
     repo = _repo_atualizado()
     if not referencia.strip():
-        ultima = next((m for m in _todas(repo) if not m.desfaz and not m.desfeita), None)
+        ultima = next((m for m in _todas(repo) if not (m.desfaz or m.desfeita or m.automatica)), None)
         if ultima is None:
             raise NaoDaParaDesfazer(f"Não achei nenhuma mudança minha para desfazer. {_aviso_da_agenda()}")
         referencia = ultima.referencia
@@ -479,6 +494,7 @@ def desfazer(referencia: str) -> dict:
     """Desfaz a mudanca e devolve {"feito", "nota"}. Levanta NaoDaParaDesfazer, com o motivo, se nada mudou."""
     with _trava:
         if referencia.startswith("nota-"):
-            return _desfazer_nota(referencia)
+            with _vez_de_escrever():
+                return _desfazer_nota(referencia)
         with _erros_do_google():
             return _desfazer_evento(referencia)
