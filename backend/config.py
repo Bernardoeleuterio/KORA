@@ -8,6 +8,23 @@ load_dotenv()
 
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY", "")
+
+# Quem responde quando o modelo principal falha, em ordem (ver brain/modelos.py).
+# Nome com barra e do OpenRouter; sem barra, do Gemini, com todas as ferramentas.
+MODELOS_RESERVA = [
+    nome.strip()
+    for nome in os.getenv("MODELOS_RESERVA", "gemini-3.5-flash-lite,gemini-3.8-flash,openrouter/free").split(",")
+    if nome.strip()
+]
+
+# Modelo local, o ultimo da fila. So funciona com a KORA rodando no mesmo
+# computador (ou rede) do Ollama. Vazio desliga.
+OLLAMA_URL = os.getenv("OLLAMA_URL", "").strip()
+OLLAMA_MODELO = os.getenv("OLLAMA_MODELO", "").strip() or "llama3.2"
+
+# "nao": o OpenRouter e o Ollama respondem sem ler notas nem agenda.
+RESERVA_LE_NOTAS = os.getenv("RESERVA_LE_NOTAS", "sim").strip().lower() not in ("nao", "não", "0", "false")
+
 GITHUB_TOKEN = os.getenv("GITHUB_TOKEN", "")
 GITHUB_REPO = os.getenv("GITHUB_REPO", "")
 OBSIDIAN_VAULT_PATH = os.getenv("OBSIDIAN_VAULT_PATH", "")

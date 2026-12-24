@@ -6,7 +6,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from backend import config  # noqa: E402
-from backend.brain import agenda, confirmacao, google_agenda, lembretes  # noqa: E402
+from backend.brain import agenda, confirmacao, google_agenda, lembretes, llm, modelos  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -32,3 +32,13 @@ def sem_pedido_pendente(monkeypatch):
 @pytest.fixture(autouse=True)
 def sem_avisos_por_gravar(monkeypatch):
     monkeypatch.setattr(lembretes, "_por_gravar", {})
+
+
+@pytest.fixture(autouse=True)
+def sem_modelo_reserva_de_verdade(monkeypatch):
+    """Um modelo de lado em um teste nao pode mudar o seguinte, e o .env real nao pode levar a um provedor real."""
+    monkeypatch.setattr(modelos, "_descansos", {})
+    monkeypatch.setattr(config, "OPENROUTER_API_KEY", "")
+    monkeypatch.setattr(config, "OLLAMA_URL", "")
+    for cliente in ("_client_fallback", "_client_fallback_async", "_client_ollama"):
+        monkeypatch.setattr(llm, cliente, None)

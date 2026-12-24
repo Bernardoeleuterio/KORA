@@ -1,6 +1,6 @@
 if ("serviceWorker" in navigator) {
     navigator.serviceWorker
-        .register("sw.js")
+        .register("sw.js", { updateViaCache: "none" })
         .catch((erro) => console.error("Falha ao registrar service worker:", erro));
 }
 
@@ -72,6 +72,7 @@ let tentativas = 0;
 let idDoServidor = null;
 let temporizadorReconexao = null;
 let temporizadorPong = null;
+let semRede = !navigator.onLine;
 
 // Mensagem ainda sem resposta: {id, mensagem, foto, voz, falada, servidor, criadaEm, confirmacao, opcao}.
 // `servidor` e o processo que a recebeu (null enquanto nao foi enviada);
@@ -138,8 +139,14 @@ function atualizarOrbe() {
     legenda.textContent = {
         falando: fala && fala.frase,
         ouvindo: "Pode falar",
-        pensando: conectado ? "Só um instante" : "Assim que eu acordar, respondo",
-        ocioso: podeFalar ? "Toque no centro ou no microfone para falar" : "Escreva aqui embaixo para conversar",
+        pensando: conectado
+            ? "Só um instante"
+            : semRede
+              ? "Guardei sua mensagem e envio quando a internet voltar"
+              : "Assim que eu acordar, respondo",
+        ocioso: semRede && !conectado
+            ? "Pode escrever: eu guardo e envio quando a internet voltar"
+            : podeFalar ? "Toque no centro ou no microfone para falar" : "Escreva aqui embaixo para conversar",
     }[estado];
 }
 
@@ -429,6 +436,26 @@ function mostrarStatus(texto) {
     statusConexao.classList.toggle("conectando", Boolean(texto));
 }
 
+function mostrarDesconexao() {
+    const reconectando = idDoServidor ? "Reconectando…" : "Acordando a KORA…";
+    mostrarStatus(semRede ? "Sem internet" : reconectando);
+    atualizarOrbe();
+}
+
+// `navigator.onLine` diz que ha rede mesmo quando ela nao chega a lugar nenhum. Aqui, so uma
+// falha de rede cai no catch: com o servidor acordando, o pedido espera ou volta com erro 5xx.
+async function conferirRede() {
+    const estava = semRede;
+    try {
+        if (!navigator.onLine) throw new TypeError("sem rede");
+        await fetch("/health", { cache: "no-store" });
+        semRede = false;
+    } catch (erro) {
+        semRede = true;
+    }
+    if (!conectado && !tokenRecusado && semRede !== estava) mostrarDesconexao();
+}
+
 function guardarPendente() {
     const guardada = pendente && {
         ...pendente,
@@ -524,7 +551,7 @@ function conectar() {
     conectado = false;
     encerrarRecebimentoDaFala();
     // O plano gratuito do Render hiberna: a primeira conexao pode levar perto de um minuto.
-    mostrarStatus(idDoServidor ? "Reconectando…" : "Acordando a KORA…");
+    mostrarDesconexao();
 
     const protocolo = window.location.protocol === "https:" ? "wss" : "ws";
     const novo = new WebSocket(
@@ -552,7 +579,8 @@ function conectar() {
             atualizarOrbe();
             return;
         }
-        mostrarStatus(idDoServidor ? "Reconectando…" : "Acordando a KORA…");
+        mostrarDesconexao();
+        conferirRede();
         const espera = Math.min(1000 * 2 ** tentativas, ESPERA_MAXIMA_MS);
         tentativas += 1;
         clearTimeout(temporizadorReconexao);
@@ -567,6 +595,7 @@ function receber(conteudo) {
     const dados = JSON.parse(conteudo);
     if (dados.tipo === "ola") {
         conectado = true;
+        semRede = false;
         tentativas = 0;
         idDoServidor = dados.servidor;
         mostrarStatus("");
@@ -627,7 +656,15 @@ document.addEventListener("visibilitychange", () => {
     verificarConexao();
     painel.atualizarSeVelho();
 });
-window.addEventListener("online", verificarConexao);
+window.addEventListener("online", () => {
+    semRede = false;
+    verificarConexao();
+});
+// Sem esperar o navegador notar que a conexao morreu.
+window.addEventListener("offline", () => {
+    semRede = true;
+    conectar();
+});
 window.addEventListener("pageshow", (evento) => {
     if (evento.persisted) verificarConexao();
 });

@@ -333,13 +333,13 @@ def test_perguntar_avisa_quando_o_gemini_demora_demais(monkeypatch):
 
 
 def test_cliente_real_tem_tempo_limite_e_tenta_de_novo(monkeypatch):
-    """Usa o SDK de verdade contra um transporte falso: so o primeiro envio expira."""
+    """Usa o SDK de verdade contra um transporte falso: so o primeiro envio da erro no servidor."""
     tentativas = []
 
     def responder(requisicao):
         tentativas.append(requisicao.extensions["timeout"]["read"])
         if len(tentativas) == 1:
-            raise llm.httpx.ReadTimeout("timed out")
+            return llm.httpx.Response(503, json={"error": {"code": 503, "message": "sobrecarregado"}})
         return llm.httpx.Response(200, json={"candidates": [{"content": {"role": "model", "parts": [{"text": "ola"}]}}]})
 
     monkeypatch.setattr(llm.config, "GEMINI_API_KEY", "chave-fake")

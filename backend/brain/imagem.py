@@ -24,7 +24,7 @@ MARCA_HISTORICO = "[Mensagem com foto; a imagem nao fica no historico]"
 FOTO_PERDIDA = "A foto não chegou até mim. Mande de novo, por favor."
 FOTO_ILEGIVEL = "Não consegui abrir essa foto. Tente tirar outra ou mandar em JPEG."
 RESPOSTA_SEM_VER_A_FOTO = (
-    "Não consegui ver a foto: a cota do Gemini acabou e o modelo reserva só lê texto. "
+    "Não consegui ver a foto: o Gemini está sem cota ou fora do ar, e o modelo reserva só lê texto. "
     "Tente de novo daqui a pouco."
 )
 

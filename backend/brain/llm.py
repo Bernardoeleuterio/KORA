@@ -7,22 +7,24 @@ from datetime import datetime
 from typing import AsyncIterator
 
 import httpx
+import openai
 from google import genai
 from google.genai import errors, types
 from openai import AsyncOpenAI, OpenAI
 
 from backend import config
-from backend.brain import imagem, memoria
+from backend.brain import imagem, memoria, modelos, reserva
+from backend.brain.modelos import GeminiDemorouDemais, NenhumModeloRespondeu  # noqa: F401
 
 logger = logging.getLogger("kora.llm")
 
 MODELO_PADRAO = "gemini-3.1-flash-lite"
 
-# Fallback usado quando a cota do Gemini esgota: "openrouter/free" e um
-# roteador da OpenRouter que escolhe automaticamente entre varios modelos
-# gratuitos disponiveis, dando redundancia entre provedores sem precisar
-# integrar cada um deles manualmente. Nao suporta Function Calling, entao
-# conversas com `tools` perdem acesso as ferramentas do Vault nesse modo.
+# Fallback usado quando os modelos do Gemini falham (ver modelos.py):
+# "openrouter/free" e um roteador da OpenRouter que escolhe automaticamente
+# entre varios modelos gratuitos disponiveis, dando redundancia entre
+# provedores sem precisar integrar cada um deles manualmente. So recebe as
+# ferramentas de leitura (ver reserva.py).
 MODELO_FALLBACK = "openrouter/free"
 URL_BASE_OPENROUTER = "https://openrouter.ai/api/v1"
 
@@ -56,15 +58,11 @@ LIMITE_CHAMADAS_POR_MINUTO = 20
 # O SDK nao tem tempo limite por padrao: uma chamada sem resposta prenderia a
 # tela em "pensando" para sempre. A nova tentativa e por requisicao HTTP, entao
 # nao executa de novo as ferramentas ja chamadas. O 429 fica de fora porque
-# deve cair direto no fallback.
+# deve cair direto no proximo modelo; a demora tambem (ver modelos.Transporte).
 OPCOES_HTTP = types.HttpOptions(
     timeout=30_000,
     retry_options=types.HttpRetryOptions(attempts=2, http_status_codes=[500, 502, 503, 504]),
 )
-
-
-class GeminiDemorouDemais(Exception):
-    """Levantada quando o Gemini nao responde dentro do tempo limite."""
 
 
 class LimiteDeUsoExcedido(Exception):
@@ -115,6 +113,7 @@ total_chamadas_fallback = 0
 _client: genai.Client | None = None
 _client_fallback: OpenAI | None = None
 _client_fallback_async: AsyncOpenAI | None = None
+_client_ollama: OpenAI | None = None
 
 
 def _get_client() -> genai.Client:
@@ -122,7 +121,8 @@ def _get_client() -> genai.Client:
     if _client is None:
         if not config.GEMINI_API_KEY:
             raise RuntimeError("GEMINI_API_KEY nao configurado")
-        _client = genai.Client(api_key=config.GEMINI_API_KEY, http_options=OPCOES_HTTP)
+        opcoes = OPCOES_HTTP.model_copy(update={"client_args": {"transport": modelos.Transporte()}})
+        _client = genai.Client(api_key=config.GEMINI_API_KEY, http_options=opcoes)
     return _client
 
 
@@ -130,9 +130,24 @@ def _get_client_fallback() -> OpenAI:
     global _client_fallback
     if _client_fallback is None:
         if not config.OPENROUTER_API_KEY:
-            raise RuntimeError("OPENROUTER_API_KEY nao configurado")
-        _client_fallback = OpenAI(api_key=config.OPENROUTER_API_KEY, base_url=URL_BASE_OPENROUTER)
+            raise modelos.NaoConfigurado("OPENROUTER_API_KEY nao configurado")
+        _client_fallback = _cliente_openai(config.OPENROUTER_API_KEY, URL_BASE_OPENROUTER)
     return _client_fallback
+
+
+def _cliente_openai(chave: str, endereco: str) -> OpenAI:
+    # Sem novas tentativas: quem insiste e a fila de modelos.
+    return OpenAI(
+        api_key=chave, base_url=endereco, max_retries=0, http_client=httpx.Client(transport=modelos.Transporte())
+    )
+
+
+def _get_client_ollama() -> OpenAI:
+    global _client_ollama
+    if _client_ollama is None:
+        # O Ollama ignora a chave, mas o SDK exige uma.
+        _client_ollama = _cliente_openai("ollama", f"{config.OLLAMA_URL.rstrip('/').removesuffix('/v1')}/v1")
+    return _client_ollama
 
 
 def _get_client_fallback_async() -> AsyncOpenAI:
@@ -188,30 +203,37 @@ def _montar_mensagens(pergunta: str, system_instruction: str | None, historico: 
     return mensagens
 
 
-def _registrar_uso_fallback() -> None:
+def _registrar_uso_fallback(modelo: str = MODELO_FALLBACK) -> None:
     global total_chamadas_fallback
     total_chamadas_fallback += 1
-    logger.info("Fallback (%s): chamada #%d", MODELO_FALLBACK, total_chamadas_fallback)
+    logger.info("Fallback (%s): chamada #%d", modelo, total_chamadas_fallback)
 
 
 class RespostaFallback:
-    """Resposta do provedor de fallback, com a mesma interface minima (.text) usada no resto do KORA."""
+    """Resposta de um modelo reserva, com a mesma interface minima (.text) usada no resto do KORA."""
 
-    def __init__(self, text: str):
+    def __init__(self, text: str, consultas: list[types.Content] | None = None, le_notas: bool = False):
         self.text = text
         self.usage_metadata = None
+        # Sem as que alteram algo; com `le_notas`, as de leitura funcionaram normalmente.
         self.sem_ferramentas = True
+        self.le_notas = le_notas
+        self.automatic_function_calling_history = consultas or []
 
 
 def _perguntar_fallback(
-    pergunta: str, system_instruction: str | None = None, historico: list[dict] | None = None
+    pergunta: str,
+    system_instruction: str | None = None,
+    historico: list[dict] | None = None,
+    ferramentas: list | None = None,
+    opcao: modelos.Opcao = modelos.Opcao(MODELO_FALLBACK, modelos.OPENROUTER),
 ) -> RespostaFallback:
-    cliente = _get_client_fallback()
-    resposta = cliente.chat.completions.create(
-        model=MODELO_FALLBACK, messages=_montar_mensagens(pergunta, system_instruction, historico)
-    )
-    _registrar_uso_fallback()
-    return RespostaFallback(resposta.choices[0].message.content)
+    """`ferramentas`: so as de leitura (ver reserva.so_leitura)."""
+    cliente = _get_client_ollama() if opcao.provedor == modelos.OLLAMA else _get_client_fallback()
+    mensagens = _montar_mensagens(pergunta, system_instruction, historico)
+    texto, consultas = reserva.conversar(cliente, opcao.nome, mensagens, ferramentas or [])
+    _registrar_uso_fallback(opcao.nome)
+    return RespostaFallback(texto, consultas, bool(ferramentas))
 
 
 async def _perguntar_fallback_stream(
@@ -226,6 +248,69 @@ async def _perguntar_fallback_stream(
         if pedaco:
             yield pedaco
     _registrar_uso_fallback()
+
+
+def _perguntar_ao_gemini(
+    modelo: str,
+    pergunta: str,
+    instrucao: str | None,
+    tools: list | None,
+    historico: list[dict] | None,
+    foto: imagem.Foto | None,
+) -> types.GenerateContentResponse:
+    client = _get_client()
+    cfg = types.GenerateContentConfig(tools=tools, system_instruction=instrucao)
+    # Montado a cada tentativa: o SDK acrescenta a esta lista as chamadas de ferramenta.
+    conteudo = _montar_conteudo_gemini(pergunta, historico)
+    if foto:
+        instrucao_foto = imagem.INSTRUCAO_FOTO
+        if foto.anterior:
+            instrucao_foto += f" {imagem.INSTRUCAO_FOTO_ANTERIOR}"
+        cfg.system_instruction = _com_contexto(cfg.system_instruction, instrucao_foto)
+        conteudo[-1].parts.append(types.Part.from_bytes(data=foto.dados, mime_type=foto.tipo))
+    try:
+        resposta = client.models.generate_content(model=modelo, contents=conteudo, config=cfg)
+    except errors.ClientError as erro:
+        if foto and erro.code == 400 and "image" in str(erro).lower():
+            raise imagem.FotoInvalida(imagem.FOTO_ILEGIVEL) from erro
+        raise
+    uso.registrar_uso(resposta.usage_metadata)
+    return resposta
+
+
+def _perguntar_ao_reserva(
+    opcao: modelos.Opcao,
+    pergunta: str,
+    system_instruction: str | None,
+    tools: list | None,
+    historico: list[dict] | None,
+    foto: imagem.Foto | None,
+    falada: bool,
+    contexto: str,
+) -> RespostaFallback:
+    ferramentas = reserva.so_leitura(tools) if config.RESERVA_LE_NOTAS else []
+
+    def tentar(ferramentas: list) -> RespostaFallback:
+        instrucao = _resolver_instrucao(system_instruction, False, falada)
+        if tools and system_instruction == INSTRUCAO_SISTEMA_PADRAO:
+            leitura = reserva.INSTRUCAO_COM_LEITURA if ferramentas else reserva.INSTRUCAO_SEM_LEITURA
+            instrucao = f"{instrucao}\n\n{reserva.INSTRUCAO}{leitura}"
+        instrucao = _com_contexto(instrucao, contexto)
+        if foto:
+            instrucao = _com_contexto(instrucao, imagem.INSTRUCAO_SEM_VER_A_FOTO)
+        extras = {"ferramentas": ferramentas} if ferramentas else {}
+        if opcao.nome != MODELO_FALLBACK:
+            extras["opcao"] = opcao
+        return _perguntar_fallback(pergunta, instrucao, historico, **extras)
+
+    try:
+        return tentar(ferramentas)
+    except (openai.BadRequestError, openai.NotFoundError):
+        if not ferramentas:
+            raise
+        # E o que respondem quando o modelo nao aceita ferramentas.
+        logger.warning("%s nao aceitou as ferramentas; tentando sem elas", opcao.nome)
+        return tentar([])
 
 
 def perguntar(
@@ -246,55 +331,51 @@ def perguntar(
 
     `falada` pede uma resposta curta, boa de ouvir (vale para a instrucao padrao).
 
-    Se a cota do Gemini estiver esgotada (HTTP 429), cai automaticamente para
-    o fallback (`MODELO_FALLBACK`, via OpenRouter). O fallback nao suporta
-    Function Calling: se `tools` for informado, as ferramentas do Vault
-    ficam indisponiveis nessa resposta.
+    Se `model` estiver sem cota, fora do ar, lento ou nao existir mais, tenta os
+    proximos da fila (ver modelos.py). Os outros modelos do Gemini tem todas as
+    ferramentas; OpenRouter e Ollama, so as de leitura, e devolvem uma
+    `RespostaFallback`. Se alguma ferramenta ja alterou algo, ou deixou uma
+    alteracao esperando o "sim", nao troca de modelo: outro poderia repetir.
 
-    `foto` acompanha `pergunta`. O fallback so le texto: com foto nova, ele nem
-    e chamado, para nao responder como se tivesse visto a imagem.
+    `foto` acompanha `pergunta`. OpenRouter e Ollama so leem texto: com foto
+    nova, nem sao chamados, para nao responder como se tivessem visto a imagem.
 
     `contexto` vai no fim da instrucao de sistema, so nesta pergunta.
     """
     uso.registrar_chamada()
 
-    client = _get_client()
-    cfg = types.GenerateContentConfig(
-        tools=tools,
-        system_instruction=_com_contexto(_resolver_instrucao(system_instruction, bool(tools), falada), contexto),
-    )
-    conteudo = _montar_conteudo_gemini(pergunta, historico)
-    if foto:
-        instrucao_foto = imagem.INSTRUCAO_FOTO
-        if foto.anterior:
-            instrucao_foto += f" {imagem.INSTRUCAO_FOTO_ANTERIOR}"
-        cfg.system_instruction = "\n\n".join(filter(None, [cfg.system_instruction, instrucao_foto]))
-        conteudo[-1].parts.append(types.Part.from_bytes(data=foto.dados, mime_type=foto.tipo))
-    try:
-        resposta = client.models.generate_content(model=model, contents=conteudo, config=cfg)
-    except httpx.TimeoutException as erro:
-        raise GeminiDemorouDemais("O Gemini demorou demais para responder. Tente de novo.") from erro
-    except errors.ClientError as erro:
-        if foto and erro.code == 400 and "image" in str(erro).lower():
-            raise imagem.FotoInvalida(imagem.FOTO_ILEGIVEL) from erro
-        if not _eh_erro_de_cota(erro):
+    foto_nova = foto is not None and not foto.anterior
+    fila = modelos.fila(model)
+    if foto_nova:
+        fila = [opcao for opcao in fila if opcao.provedor == modelos.GEMINI]
+    rodada = modelos.Rodada(fila)
+    causa = None
+    while opcao := rodada.proxima():
+        try:
+            with rodada.prazo():
+                if opcao.provedor == modelos.GEMINI:
+                    instrucao = _com_contexto(_resolver_instrucao(system_instruction, bool(tools), falada), contexto)
+                    resposta = _perguntar_ao_gemini(opcao.nome, pergunta, instrucao, tools, historico, foto)
+                else:
+                    resposta = _perguntar_ao_reserva(
+                        opcao, pergunta, system_instruction, tools, historico, foto, falada, contexto
+                    )
+        except modelos.NaoConfigurado:
+            rodada.nao_configurada(opcao)
+        except imagem.FotoInvalida:
             raise
-        if foto and not foto.anterior:
-            logger.warning("Gemini indisponivel (cota excedida); o fallback nao le fotos")
-            return RespostaFallback(imagem.RESPOSTA_SEM_VER_A_FOTO)
-        if tools:
-            logger.warning(
-                "Fallback (%s) nao suporta Function Calling; ferramentas do Vault indisponiveis nesta resposta.",
-                MODELO_FALLBACK,
-            )
-        logger.warning("Gemini indisponivel (cota excedida); usando fallback %s", MODELO_FALLBACK)
-        instrucao = _com_contexto(_resolver_instrucao(system_instruction, False, falada), contexto)
-        if foto:
-            instrucao = "\n\n".join(filter(None, [instrucao, imagem.INSTRUCAO_SEM_VER_A_FOTO]))
-        return _perguntar_fallback(pergunta, instrucao, historico)
-
-    uso.registrar_uso(resposta.usage_metadata)
-    return resposta
+        except Exception as erro:
+            if not rodada.falhou(opcao, erro):
+                raise
+            causa = causa or erro
+            if modelos.algo_ja_foi_feito():
+                raise rodada.erro_final() from causa
+        else:
+            rodada.respondeu(opcao)
+            return resposta
+    if foto_nova:
+        return RespostaFallback(imagem.RESPOSTA_SEM_VER_A_FOTO)
+    raise rodada.erro_final() from causa
 
 
 async def perguntar_stream(
