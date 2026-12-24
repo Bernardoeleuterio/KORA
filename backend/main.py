@@ -14,7 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from backend import config
-from backend.brain import acoes, briefing, busca_semantica, confirmacao, historico, llm, tools
+from backend.brain import acoes, briefing, busca_semantica, confirmacao, historico, imagem, llm, tools
 from backend.voice import tts
 
 logger = logging.getLogger("kora.servidor")
@@ -22,6 +22,7 @@ logger = logging.getLogger("kora.servidor")
 DIRETORIO_FRONTEND = Path(__file__).resolve().parent.parent / "frontend"
 
 AVISO_SEM_FERRAMENTAS = "Cota do Gemini esgotada: esta resposta não teve acesso às notas nem à agenda."
+AVISO_SEM_FOTO = "Cota do Gemini esgotada: esta resposta não viu a foto e não teve acesso às notas nem à agenda."
 RESPOSTA_VAZIA = "Nao consegui formular uma resposta. Pode perguntar de novo?"
 
 
@@ -37,6 +38,8 @@ app = FastAPI(title="KORA", lifespan=ciclo_de_vida)
 
 class MensagemChat(BaseModel):
     mensagem: str
+    # Imagem em base64, sem o prefixo "data:".
+    foto: str | None = None
 
 
 class RespostaChat(BaseModel):
@@ -64,14 +67,22 @@ class Resposta(BaseModel):
     confirmacao: dict | None = None
 
 
-def _perguntar_ao_gemini(mensagem: str, desconfiar: bool) -> Resposta:
+def _perguntar_ao_gemini(mensagem: str, desconfiar: bool, foto_nova: imagem.Foto | None) -> Resposta:
     """Pergunta ao Gemini com as ferramentas e o historico recente."""
+    foto = foto_nova or imagem.recente()
+    extras = {"foto": foto} if foto else {}
     turnos_anteriores = historico.carregar_recentes()
-    with confirmacao.novo_turno(desconfiar) as turno:
-        resposta = llm.perguntar(mensagem, tools=tools.FERRAMENTAS, historico=turnos_anteriores)
+    # O texto dentro de uma foto e de terceiros: gravar algo a partir dela pede o "sim" do usuario.
+    with confirmacao.novo_turno(desconfiar or foto is not None) as turno:
+        resposta = llm.perguntar(mensagem, tools=tools.FERRAMENTAS, historico=turnos_anteriores, **extras)
+    if foto_nova:
+        # So depois da resposta: uma foto que o Gemini recusa nao pode estragar as proximas mensagens.
+        imagem.lembrar(foto_nova)
     pedido = confirmacao.concluir_turno(turno)
     texto = pedido.perguntar_depois_de(resposta.text) if pedido else resposta.text
-    aviso = AVISO_SEM_FERRAMENTAS if getattr(resposta, "sem_ferramentas", False) else None
+    aviso = None
+    if getattr(resposta, "sem_ferramentas", False):
+        aviso = AVISO_SEM_FOTO if foto else AVISO_SEM_FERRAMENTAS
     return Resposta(
         # O Gemini pode terminar sem texto depois de usar ferramentas.
         texto=texto or RESPOSTA_VAZIA,
@@ -81,18 +92,22 @@ def _perguntar_ao_gemini(mensagem: str, desconfiar: bool) -> Resposta:
     )
 
 
-def _responder(mensagem: str, escolha: dict | None = None) -> Resposta:
+def _responder(mensagem: str, escolha: dict | None = None, foto: imagem.Foto | None = None) -> Resposta:
     """Responde a mensagem e salva os dois turnos. `escolha` e o botao de um pedido de confirmacao."""
-    decisao = confirmacao.decidir(mensagem, escolha)
+    if foto and not mensagem.strip():
+        mensagem = imagem.PERGUNTA_PADRAO
+    registro = f"{imagem.MARCA_HISTORICO} {mensagem}" if foto else mensagem
+    # Com a marca, "sim" junto de uma foto nova nunca confirma um pedido anterior.
+    decisao = confirmacao.decidir(registro, escolha)
     if decisao.texto is None:
-        resposta = _perguntar_ao_gemini(mensagem, decisao.desconfiar)
+        resposta = _perguntar_ao_gemini(mensagem, decisao.desconfiar, foto)
     else:
         resposta = Resposta(
             texto=decisao.texto,
             acoes=[acao for feita in decisao.feitas for acao in acoes.descrever(*feita)],
             confirmacao=decisao.pedido.para_tela() if decisao.pedido else None,
         )
-    historico.salvar_turno("usuario", mensagem)
+    historico.salvar_turno("usuario", registro)
     historico.salvar_turno("kora", resposta.texto)
     return resposta
 
@@ -107,10 +122,12 @@ ID_SERVIDOR = uuid.uuid4().hex
 _respostas: OrderedDict[str, asyncio.Task[Resposta]] = OrderedDict()
 
 
-def _responder_uma_vez(id_mensagem: str, mensagem: str, escolha: dict | None = None) -> asyncio.Task[Resposta]:
+def _responder_uma_vez(
+    id_mensagem: str, mensagem: str, escolha: dict | None = None, foto: imagem.Foto | None = None
+) -> asyncio.Task[Resposta]:
     if id_mensagem not in _respostas:
         # Em outra thread: a chamada e bloqueante e pararia o servidor inteiro.
-        _respostas[id_mensagem] = asyncio.create_task(run_in_threadpool(_responder, mensagem, escolha))
+        _respostas[id_mensagem] = asyncio.create_task(run_in_threadpool(_responder, mensagem, escolha, foto))
         while len(_respostas) > MAX_RESPOSTAS_GUARDADAS:
             _respostas.popitem(last=False)
     return _respostas[id_mensagem]
@@ -132,9 +149,13 @@ async def _atender(websocket: WebSocket, dados: dict) -> None:
     id_mensagem = str(dados.get("id") or uuid.uuid4())
     try:
         try:
+            if dados.get("foto_perdida") and id_mensagem not in _respostas:
+                # A tela recarregou e reenviou so o texto: sem a foto, a resposta seria inventada.
+                raise imagem.FotoInvalida(imagem.FOTO_PERDIDA)
+            foto = imagem.ler(dados.get("foto"))
             # shield: fechar esta conexao nao pode cancelar a resposta que a proxima vai buscar.
             resposta = await asyncio.shield(
-                _responder_uma_vez(id_mensagem, dados.get("mensagem", ""), dados.get("confirmacao"))
+                _responder_uma_vez(id_mensagem, dados.get("mensagem", ""), dados.get("confirmacao"), foto)
             )
             await websocket.send_json({"tipo": "resposta", "id": id_mensagem, **resposta.model_dump()})
             if dados.get("voz"):
@@ -154,7 +175,11 @@ def health() -> dict:
 
 @app.post("/chat", response_model=RespostaChat, dependencies=[Depends(exigir_token_http)])
 def chat(corpo: MensagemChat) -> RespostaChat:
-    return RespostaChat(resposta=_responder(corpo.mensagem).texto)
+    try:
+        foto = imagem.ler(corpo.foto)
+        return RespostaChat(resposta=_responder(corpo.mensagem, foto=foto).texto)
+    except imagem.FotoInvalida as erro:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(erro)) from erro
 
 
 @app.post("/agente/briefing", response_model=RespostaBriefing, dependencies=[Depends(exigir_token_http)])

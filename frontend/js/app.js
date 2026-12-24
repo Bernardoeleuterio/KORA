@@ -52,6 +52,7 @@ const CHAVE_PENDENTE = "kora_pendente";
 const VALIDADE_PENDENTE_MS = 10 * 60 * 1000;
 const ESPERA_MAXIMA_MS = 15000;
 const PRAZO_PONG_MS = 5000;
+const PRAZO_PONG_COM_FOTO_MS = 20000;
 const INTERVALO_PING_MS = 20000;
 
 let socket = null;
@@ -62,10 +63,11 @@ let idDoServidor = null;
 let temporizadorReconexao = null;
 let temporizadorPong = null;
 
-// Mensagem ainda sem resposta: {id, mensagem, voz, servidor, criadaEm, confirmacao}.
+// Mensagem ainda sem resposta: {id, mensagem, foto, voz, servidor, criadaEm, confirmacao}.
 // `servidor` e o processo que a recebeu (null enquanto nao foi enviada);
 // `confirmacao` e o botao tocado em um pedido, se for o caso. Fica tambem no
-// localStorage, para sobreviver ao app fechado.
+// localStorage, para sobreviver ao app fechado; a foto nao cabe la, e so
+// fica anotado (`foto_perdida`) que havia uma.
 let pendente = null;
 
 // Conversa por voz: a ultima mensagem foi falada, entao o microfone reabre
@@ -331,7 +333,7 @@ function montarPedido(pedido) {
         botao.type = "button";
         botao.className = "hud-botao";
         botao.textContent = texto;
-        botao.addEventListener("click", () => enviarMensagem(texto, { id: pedido.id, aceita }));
+        botao.addEventListener("click", () => enviarMensagem(texto, { confirmacao: { id: pedido.id, aceita } }));
         botoes.appendChild(botao);
     });
     quadro.appendChild(botoes);
@@ -342,7 +344,7 @@ function montarPedido(pedido) {
 // espera a resposta anterior.
 function atualizarEntrada() {
     campoMensagem.disabled = tokenRecusado;
-    botaoEnviar.disabled = tokenRecusado || pendente !== null;
+    botaoEnviar.disabled = tokenRecusado || pendente !== null || fotoEmPreparo;
     if (ClasseReconhecimentoDeVoz) {
         botaoMicrofone.disabled = tokenRecusado || pendente !== null || microfoneBloqueadoPermanentemente;
     }
@@ -354,7 +356,12 @@ function mostrarStatus(texto) {
 }
 
 function guardarPendente() {
-    guardar("localStorage", CHAVE_PENDENTE, pendente && JSON.stringify(pendente));
+    const guardada = pendente && {
+        ...pendente,
+        foto: undefined,
+        foto_perdida: Boolean(pendente.foto || pendente.foto_perdida),
+    };
+    guardar("localStorage", CHAVE_PENDENTE, guardada && JSON.stringify(guardada));
 }
 
 function concluirPendente() {
@@ -366,8 +373,9 @@ function concluirPendente() {
 
 // Desiste de enviar e devolve o texto ao campo, para a pessoa decidir.
 function devolverPendente(aviso) {
-    const { mensagem, confirmacao } = pendente;
+    const { mensagem, confirmacao, foto } = pendente;
     concluirPendente();
+    if (foto && !fotoEscolhida) anexarFoto(foto);
     // Um "Pode fazer" solto no campo nao teria mais a que responder.
     if (!confirmacao && !campoMensagem.value) {
         campoMensagem.value = mensagem;
@@ -401,7 +409,7 @@ function restaurarPendente() {
         guardada &&
         typeof guardada.id === "string" &&
         typeof guardada.mensagem === "string" &&
-        guardada.mensagem !== "" &&
+        (guardada.mensagem !== "" || guardada.foto_perdida) &&
         Number.isFinite(guardada.criadaEm);
     if (!valida) {
         guardar("localStorage", CHAVE_PENDENTE, null);
@@ -409,8 +417,11 @@ function restaurarPendente() {
     }
     // A pagina abre no modo silencioso.
     pendente = { ...guardada, voz: vozAtiva };
-    adicionarMensagem(pendente.mensagem, "usuario");
-    devolverSeVenceu();
+    adicionarMensagem(pendente.mensagem || "Foto", "usuario");
+    if (devolverSeVenceu()) return;
+    if (pendente.foto_perdida && !pendente.servidor) {
+        devolverPendente("A foto se perdeu quando o app fechou. Mande de novo com a mensagem.");
+    }
 }
 
 function enviarPendente() {
@@ -425,8 +436,9 @@ function enviarPendente() {
     }
     pendente.servidor = idDoServidor;
     guardarPendente();
-    const { id, mensagem, voz, confirmacao } = pendente;
-    socket.send(JSON.stringify({ id, mensagem, voz, confirmacao }));
+    const { id, mensagem, voz, confirmacao, foto_perdida } = pendente;
+    const foto = pendente.foto ? fotoEmBase64(pendente.foto) : undefined;
+    socket.send(JSON.stringify({ id, mensagem, foto, foto_perdida, voz, confirmacao }));
 }
 
 function conectar() {
@@ -517,7 +529,17 @@ function verificarConexao() {
     }
     if (temporizadorPong) return;
     socket.send(JSON.stringify({ tipo: "ping" }));
-    temporizadorPong = setTimeout(conectar, PRAZO_PONG_MS);
+    esperarPong();
+}
+
+function esperarPong() {
+    // Em rede lenta, o ping espera na fila atras da foto: enquanto ela sobe, a conexao esta viva.
+    const naFila = socket.bufferedAmount;
+    const prazo = pendente && pendente.foto ? PRAZO_PONG_COM_FOTO_MS : PRAZO_PONG_MS;
+    temporizadorPong = setTimeout(() => {
+        if (socket.bufferedAmount < naFila) esperarPong();
+        else conectar();
+    }, prazo);
 }
 
 document.addEventListener("visibilitychange", () => {
@@ -537,14 +559,15 @@ function novoId() {
     return crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
 
-function enviarMensagem(mensagem, confirmacao = null) {
-    if (!mensagem || pendente || tokenRecusado) return false;
+function enviarMensagem(mensagem, { confirmacao = null, foto = null } = {}) {
+    if ((!mensagem && !foto) || pendente || tokenRecusado || fotoEmPreparo) return false;
     pararFala();
     conversaPorVoz = mensagemFalada;
-    adicionarMensagem(mensagem, "usuario");
+    const bolha = adicionarMensagem(mensagem, "usuario");
+    if (foto) mostrarFotoNaBolha(bolha, foto);
     // Qualquer mensagem responde ou descarta o pedido anterior.
     chat.querySelectorAll(".pedido button").forEach((botao) => (botao.disabled = true));
-    pendente = { id: novoId(), mensagem, voz: vozAtiva, servidor: null, criadaEm: Date.now(), confirmacao };
+    pendente = { id: novoId(), mensagem, foto, voz: vozAtiva, servidor: null, criadaEm: Date.now(), confirmacao };
     guardarPendente();
     atualizarEntrada();
     atualizarOrbe();
@@ -560,7 +583,8 @@ campoMensagem.addEventListener("input", guardarRascunho);
 
 formulario.addEventListener("submit", (evento) => {
     evento.preventDefault();
-    if (enviarMensagem(campoMensagem.value.trim())) {
+    if (enviarMensagem(campoMensagem.value.trim(), { foto: fotoEscolhida })) {
+        removerFoto();
         campoMensagem.value = "";
         guardarRascunho();
     }
