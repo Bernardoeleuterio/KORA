@@ -197,7 +197,8 @@ a.acao { color: var(--realce); text-underline-offset: 3px; }
     .com-conversa .painel-conversa > header, .com-conversa .painel-conversa::before, .com-conversa .painel-conversa::after, .com-conversa .relogio, .com-conversa .legenda, .com-conversa .sugestoes { display: none; }
     .com-conversa .palco { flex: none; height: 27dvh; transition: height .4s; }
     .com-conversa .estado { font-size: 14px; }
-    .com-conversa[data-estado="ouvindo"] .palco { height: 40dvh; }
+    /* Na conversa por voz ela ouve a cada fala: crescer sempre faria a tela pular. */
+    .com-conversa[data-estado="ouvindo"]:not([data-conversa]) .palco { height: 40dvh; }
     #chat { padding: 0 0 14px; scrollbar-width: none; mask-image: linear-gradient(transparent, #000 14px, #000 calc(100% - 14px), transparent); }
 }
 
