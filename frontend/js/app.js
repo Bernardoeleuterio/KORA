@@ -12,24 +12,57 @@ const botaoMicrofone = document.getElementById("botao-microfone");
 const botaoVoz = document.getElementById("botao-voz");
 const statusConexao = document.getElementById("status-conexao");
 const canvasOrbe = document.getElementById("orbe");
-const orbe = new OrbeVisualizer(canvasOrbe);
+const legenda = document.getElementById("legenda");
+
+// O navegador pode bloquear o armazenamento, ou ele pode estar cheio: a tela segue sem ele.
+function lerGuardado(area, chave) {
+    try {
+        return window[area].getItem(chave);
+    } catch (erro) {
+        console.warn("Armazenamento indisponivel:", erro);
+        return null;
+    }
+}
+
+function guardar(area, chave, valor) {
+    try {
+        if (valor === null) window[area].removeItem(chave);
+        else window[area].setItem(chave, valor);
+    } catch (erro) {
+        console.warn("Armazenamento indisponivel:", erro);
+    }
+}
+
+// Quem aparece no centro: "holograma" ou "robo". Abrir a pagina com ?figura=robo troca e fica guardado.
+function figuraEscolhida() {
+    const pedida = new URLSearchParams(window.location.search).get("figura");
+    if (["holograma", "robo"].includes(pedida)) guardar("localStorage", "kora_figura", pedida);
+    return lerGuardado("localStorage", "kora_figura") || "holograma";
+}
+
+const orbe = new OrbeVisualizer(canvasOrbe, { figura: figuraEscolhida() });
 
 // Token de acesso: pedido uma vez e guardado no navegador. Se o servidor nao
 // exigir token (KORA_ACCESS_TOKEN nao configurado), o valor vazio e ignorado.
 function obterTokenDeAcesso() {
-    let token = window.localStorage.getItem("kora_token");
+    let token = lerGuardado("localStorage", "kora_token");
     if (token === null) {
         token = window.prompt("Token de acesso do KORA (deixe em branco se nao houver):") || "";
-        window.localStorage.setItem("kora_token", token);
+        guardar("localStorage", "kora_token", token);
     }
     return token;
 }
 
 const tokenDeAcesso = obterTokenDeAcesso();
+const painel = new Painel(orbe, tokenDeAcesso);
 
 const CHAVE_RASCUNHO = "kora_rascunho";
+const CHAVE_PENDENTE = "kora_pendente";
+// Depois disso a mensagem nao vai sozinha: "marca dentista amanha" muda de sentido no dia seguinte.
+const VALIDADE_PENDENTE_MS = 10 * 60 * 1000;
 const ESPERA_MAXIMA_MS = 15000;
 const PRAZO_PONG_MS = 5000;
+const PRAZO_PONG_COM_FOTO_MS = 20000;
 const INTERVALO_PING_MS = 20000;
 
 let socket = null;
@@ -40,8 +73,11 @@ let idDoServidor = null;
 let temporizadorReconexao = null;
 let temporizadorPong = null;
 
-// Mensagem ainda sem resposta: {id, mensagem, voz, servidor}. `servidor` e o
-// processo que a recebeu (null enquanto nao foi enviada).
+// Mensagem ainda sem resposta: {id, mensagem, foto, voz, falada, servidor, criadaEm, confirmacao, opcao}.
+// `servidor` e o processo que a recebeu (null enquanto nao foi enviada);
+// `confirmacao` e o botao tocado em um pedido, e `opcao` marca o toque em um botao
+// de resposta. Fica tambem no localStorage, para sobreviver ao app fechado; a foto
+// nao cabe la, e so fica anotado (`foto_perdida`) que havia uma.
 let pendente = null;
 
 // Conversa por voz: a ultima mensagem foi falada, entao o microfone reabre
@@ -55,8 +91,8 @@ let mensagemFalada = false;
 let vozAtiva = false;
 
 function atualizarBotaoVoz() {
-    botaoVoz.textContent = vozAtiva ? "🔊" : "🔇";
     botaoVoz.classList.toggle("hud-botao-voz-ativa", vozAtiva);
+    botaoVoz.setAttribute("aria-pressed", String(vozAtiva));
     botaoVoz.title = vozAtiva
         ? "Voz ativada (clique para silenciar)"
         : "Modo silencioso (clique para ativar a voz)";
@@ -64,60 +100,122 @@ function atualizarBotaoVoz() {
 
 botaoVoz.addEventListener("click", () => {
     vozAtiva = !vozAtiva;
-    if (!vozAtiva) pararFala();
+    if (vozAtiva) liberarAudio();
+    else pararFala();
     atualizarBotaoVoz();
 });
 
 atualizarBotaoVoz();
 
-// Fala da KORA. `esperandoAudio` evita tocar um audio que chega depois de o
-// usuario ter pedido silencio.
-let audioAtual = null;
-let esperandoAudio = false;
+// Fala da KORA, que chega frase por frase: {id, fila, frase, tocando, comecou, completa}.
+// `fila` guarda as frases ainda nao tocadas ({audio em base64, texto}) e `frase` e o
+// texto da que esta tocando. Fica null quando nao ha fala; pedaco que chega depois
+// disso, ou de outra mensagem, e descartado.
+let fala = null;
+
+// Sempre o mesmo elemento: o Safari bloqueia play() fora de um toque, menos em
+// um elemento que ja tenha tocado durante um toque (ver liberarAudio).
+const audio = new Audio();
+const SILENCIO =
+    "data:audio/wav;base64,UklGRnQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YVAAAACA" +
+    "gICA".repeat(26) + "gA==";
+
+function liberarAudio() {
+    audio.src = SILENCIO;
+    audio.play().catch(() => {});
+}
 
 function atualizarOrbe() {
-    const falando = audioAtual !== null;
-    orbe.setEstado(falando ? "falando" : escutando ? "ouvindo" : pendente ? "pensando" : "ocioso");
-    canvasOrbe.classList.toggle("hud-orbe-falando", falando);
+    const falando = fala !== null && fala.comecou;
+    const estado = falando ? "falando" : escutando ? "ouvindo" : pendente ? "pensando" : "ocioso";
+    const podeFalar = reconhecimentoDeVoz !== null && !microfoneBloqueadoPermanentemente && !tokenRecusado;
+    const acao = { falando: "Interromper a fala", ouvindo: "Parar de ouvir", pensando: "KORA pensando" }[estado];
+    orbe.setEstado(estado);
+    // As cores, os textos e os icones da pagina seguem este atributo.
+    document.documentElement.dataset.estado = estado;
+    canvasOrbe.setAttribute("aria-label", acao || (podeFalar ? "Falar com a KORA" : "KORA"));
     canvasOrbe.title = falando ? "Toque para interromper a fala" : "";
-    canvasOrbe.setAttribute("aria-label", falando ? "Interromper a fala" : "KORA");
-    canvasOrbe.tabIndex = falando ? 0 : -1;
+    legenda.textContent = {
+        falando: fala && fala.frase,
+        ouvindo: "Pode falar",
+        pensando: conectado ? "Só um instante" : "Assim que eu acordar, respondo",
+        ocioso: podeFalar ? "Toque no centro ou no microfone para falar" : "Escreva aqui embaixo para conversar",
+    }[estado];
+}
+
+function calar(id) {
+    if (conectado) socket.send(JSON.stringify({ tipo: "calar", id }));
 }
 
 function pararFala() {
-    esperandoAudio = false;
-    if (audioAtual) {
-        audioAtual.pause();
-        URL.revokeObjectURL(audioAtual.src);
-        audioAtual = null;
+    if (fala) {
+        // Se falta chegar alguma frase, o servidor ainda esta gerando.
+        if (!fala.completa) calar(fala.id);
+        fala = null;
+        audio.pause();
+        URL.revokeObjectURL(audio.src);
     }
     atualizarOrbe();
 }
 
-function tocarFala(dados) {
-    if (!esperandoAudio) return;
-    pararFala();
-    const audio = new Audio(URL.createObjectURL(new Blob([dados], { type: "audio/mpeg" })));
-    audioAtual = audio;
-    audio.addEventListener("ended", () => {
-        if (audio !== audioAtual) return;
+function receberFala({ id, audio: pedaco, texto, fim }) {
+    if (!fala || id !== fala.id) return;
+    if (pedaco) fala.fila.push({ audio: pedaco, texto });
+    fala.completa = fim;
+    if (!fala.tocando) tocarProximaFrase();
+}
+
+function tocarProximaFrase() {
+    fala.tocando = fala.fila.length > 0;
+    if (!fala.tocando) {
+        // Sem `completa`, a proxima frase ainda esta a caminho e a fala continua.
+        if (!fala.completa) return;
+        const { comecou } = fala;
         pararFala();
-        if (conversaPorVoz && vozAtiva && !document.hidden) abrirMicrofone();
-    });
+        if (comecou && conversaPorVoz && vozAtiva && !document.hidden) abrirMicrofone();
+        return;
+    }
+    const atual = fala;
+    const frase = fala.fila.shift();
+    const bytes = Uint8Array.from(atob(frase.audio), (letra) => letra.charCodeAt(0));
+    URL.revokeObjectURL(audio.src);
+    audio.src = URL.createObjectURL(new Blob([bytes], { type: "audio/mpeg" }));
+    fala.comecou = true;
+    fala.frase = frase.texto;
     audio.play().catch((erro) => {
-        // pause() durante o inicio tambem rejeita; so interessa se ainda e o audio atual.
-        if (audio !== audioAtual) return;
+        // pause() durante o inicio tambem rejeita; so interessa se ainda e a fala atual.
+        if (fala !== atual) return;
         console.error("Falha ao reproduzir audio:", erro);
         pararFala();
     });
     atualizarOrbe();
 }
 
-canvasOrbe.addEventListener("click", pararFala);
+// A conexao caiu: toca o que ja chegou e encerra, porque o resto nao vem mais.
+function encerrarRecebimentoDaFala() {
+    if (fala) receberFala({ id: fala.id, audio: "", fim: true });
+}
+
+audio.addEventListener("ended", () => {
+    if (fala && fala.tocando) tocarProximaFrase();
+});
+audio.addEventListener("error", () => {
+    if (!fala || !fala.tocando) return;
+    console.error("Falha no audio:", audio.error);
+    pararFala();
+});
+
+// O nucleo faz o que da para fazer agora: interromper a fala, parar de ouvir ou abrir o microfone.
+function tocarNoNucleo() {
+    if (fala && fala.comecou) pararFala();
+    else alternarMicrofone();
+}
+
+canvasOrbe.addEventListener("click", tocarNoNucleo);
 canvasOrbe.addEventListener("keydown", (evento) => {
     if (evento.key === "Enter" || evento.key === " ") {
         evento.preventDefault();
-        pararFala();
+        tocarNoNucleo();
     }
 });
 
@@ -138,7 +236,7 @@ if (ClasseReconhecimentoDeVoz) {
 
     reconhecimentoDeVoz.addEventListener("start", () => {
         escutando = true;
-        botaoMicrofone.classList.add("hud-botao-microfone-ativo");
+        botaoMicrofone.setAttribute("aria-label", "Parar de ouvir");
         atualizarOrbe();
     });
 
@@ -152,13 +250,12 @@ if (ClasseReconhecimentoDeVoz) {
 
     reconhecimentoDeVoz.addEventListener("end", () => {
         escutando = false;
-        botaoMicrofone.classList.remove("hud-botao-microfone-ativo");
+        botaoMicrofone.setAttribute("aria-label", "Falar");
         atualizarOrbe();
     });
 
     reconhecimentoDeVoz.addEventListener("error", (evento) => {
         escutando = false;
-        botaoMicrofone.classList.remove("hud-botao-microfone-ativo");
 
         if (evento.error === "not-allowed" || evento.error === "service-not-allowed") {
             // A permissao nao muda sozinha sem uma nova tentativa — desabilita
@@ -185,13 +282,7 @@ if (ClasseReconhecimentoDeVoz) {
         adicionarMensagem(`Erro no reconhecimento de voz: ${evento.error}`, "sistema");
     });
 
-    botaoMicrofone.addEventListener("click", () => {
-        if (escutando) {
-            reconhecimentoDeVoz.stop();
-        } else {
-            abrirMicrofone();
-        }
-    });
+    botaoMicrofone.addEventListener("click", alternarMicrofone);
 
     // Reativa o microfone sozinho se o usuario liberar a permissao depois de
     // um erro "not-allowed", sem precisar recarregar a pagina. Nem todo
@@ -206,13 +297,19 @@ if (ClasseReconhecimentoDeVoz) {
                         microfoneBloqueadoPermanentemente = false;
                         botaoMicrofone.title = "Falar";
                         atualizarEntrada();
+                        atualizarOrbe();
                     }
                 });
             })
             .catch(() => {});
     }
 } else {
-    botaoMicrofone.style.display = "none";
+    botaoMicrofone.hidden = true;
+}
+
+function alternarMicrofone() {
+    if (escutando) reconhecimentoDeVoz.stop();
+    else abrirMicrofone();
 }
 
 function abrirMicrofone() {
@@ -229,6 +326,8 @@ function abrirMicrofone() {
 
 function adicionarMensagem(texto, autor) {
     document.getElementById("boas-vindas")?.remove();
+    // No celular, a conversa toma o lugar do relogio.
+    document.documentElement.classList.add("com-conversa");
     const bolha = document.createElement("div");
     bolha.className = `mensagem mensagem-${autor}`;
     bolha.textContent = texto;
@@ -272,47 +371,148 @@ function adicionarResposta(dados) {
         bolha.appendChild(lista);
     }
 
+    if (dados.confirmacao) bolha.appendChild(montarPedido(dados.confirmacao));
+    if (dados.opcoes) bolha.appendChild(montarOpcoes(dados.opcoes));
+
     // Mostra o comeco da resposta; ir direto ao fim esconderia as longas.
-    chat.scrollTop = bolha.offsetTop - chat.offsetTop - 12;
+    chat.scrollTop += bolha.getBoundingClientRect().top - chat.getBoundingClientRect().top - 16;
+}
+
+// Pedido de confirmacao: mostra os dados guardados no servidor, que sao os que
+// ele vai executar. Podem ter texto de outras pessoas, entao so textContent.
+function montarPedido(pedido) {
+    const quadro = document.createElement("section");
+    quadro.className = "pedido";
+    quadro.setAttribute("aria-label", "Pedido de confirmação");
+
+    pedido.acoes.forEach((acao) => {
+        const titulo = document.createElement("h3");
+        titulo.textContent = acao.titulo;
+        const detalhes = document.createElement("dl");
+        acao.detalhes.forEach(({ rotulo, valor }) => {
+            const termo = document.createElement("dt");
+            termo.textContent = rotulo;
+            const descricao = document.createElement("dd");
+            descricao.dir = "auto";
+            descricao.textContent = valor;
+            detalhes.append(termo, descricao);
+        });
+        quadro.append(titulo, detalhes);
+    });
+
+    const botoes = document.createElement("div");
+    botoes.className = "pedido-botoes";
+    [["Pode fazer", true], ["Não", false]].forEach(([texto, aceita]) => {
+        const botao = document.createElement("button");
+        botao.type = "button";
+        botao.className = "hud-botao";
+        botao.textContent = texto;
+        botao.addEventListener("click", () => enviarMensagem(texto, { confirmacao: { id: pedido.id, aceita } }));
+        botoes.appendChild(botao);
+    });
+    quadro.appendChild(botoes);
+    return quadro;
 }
 
 // Da para escrever a qualquer momento, inclusive sem conexao; so o envio
 // espera a resposta anterior.
 function atualizarEntrada() {
     campoMensagem.disabled = tokenRecusado;
-    botaoEnviar.disabled = tokenRecusado || pendente !== null;
+    botaoEnviar.disabled = tokenRecusado || pendente !== null || fotoEmPreparo;
     if (ClasseReconhecimentoDeVoz) {
         botaoMicrofone.disabled = tokenRecusado || pendente !== null || microfoneBloqueadoPermanentemente;
     }
 }
 
 function mostrarStatus(texto) {
-    statusConexao.textContent = texto;
-    statusConexao.hidden = !texto;
+    statusConexao.textContent = texto || "Conectada";
+    statusConexao.classList.toggle("conectando", Boolean(texto));
+}
+
+function guardarPendente() {
+    const guardada = pendente && {
+        ...pendente,
+        foto: undefined,
+        foto_perdida: Boolean(pendente.foto || pendente.foto_perdida),
+    };
+    guardar("localStorage", CHAVE_PENDENTE, guardada && JSON.stringify(guardada));
 }
 
 function concluirPendente() {
     pendente = null;
+    guardarPendente();
     atualizarEntrada();
     atualizarOrbe();
 }
 
+// Desiste de enviar e devolve o texto ao campo, para a pessoa decidir.
+function devolverPendente(aviso) {
+    const { mensagem, confirmacao, foto } = pendente;
+    concluirPendente();
+    if (foto && !fotoEscolhida) anexarFoto(foto);
+    // Um "Pode fazer" solto no campo nao teria mais a que responder.
+    if (!confirmacao && !campoMensagem.value) {
+        campoMensagem.value = mensagem;
+        guardarRascunho();
+    }
+    adicionarMensagem(aviso, "sistema");
+}
+
+function devolverSeVenceu() {
+    const idade = Date.now() - pendente.criadaEm;
+    if (idade >= 0 && idade <= VALIDADE_PENDENTE_MS) return false;
+    let aviso = "Esta mensagem não chegou a ser enviada e já faz um tempo. Se ainda valer, envie de novo.";
+    if (pendente.servidor) {
+        aviso =
+            "Não recebi a resposta desta mensagem a tempo. Confira se a KORA já fez o que você pediu antes de enviar de novo.";
+    } else if (pendente.confirmacao) {
+        aviso = "Sua resposta a este pedido não chegou a ser enviada, e ele já venceu. Se ainda quiser, peça de novo.";
+    }
+    devolverPendente(aviso);
+    return true;
+}
+
+function restaurarPendente() {
+    let guardada = null;
+    try {
+        guardada = JSON.parse(lerGuardado("localStorage", CHAVE_PENDENTE));
+    } catch (erro) {
+        console.warn("Mensagem guardada ilegivel:", erro);
+    }
+    const valida =
+        guardada &&
+        typeof guardada.id === "string" &&
+        typeof guardada.mensagem === "string" &&
+        (guardada.mensagem !== "" || guardada.foto_perdida) &&
+        Number.isFinite(guardada.criadaEm);
+    if (!valida) {
+        guardar("localStorage", CHAVE_PENDENTE, null);
+        return;
+    }
+    // A pagina abre no modo silencioso.
+    pendente = { ...guardada, voz: vozAtiva };
+    adicionarMensagem(pendente.mensagem || "Foto", "usuario");
+    if (devolverSeVenceu()) return;
+    if (pendente.foto_perdida && !pendente.servidor) {
+        devolverPendente("A foto se perdeu quando o app fechou. Mande de novo com a mensagem.");
+    }
+}
+
 function enviarPendente() {
-    if (!pendente || !conectado) return;
+    if (!pendente || !conectado || devolverSeVenceu()) return;
     if (pendente.servidor && pendente.servidor !== idDoServidor) {
         // O servidor reiniciou e esqueceu o que ja fez: reenviar poderia
         // repetir a acao (ex: criar o evento duas vezes).
-        const { mensagem } = pendente;
-        concluirPendente();
-        if (!campoMensagem.value) campoMensagem.value = mensagem;
-        adicionarMensagem(
-            "A KORA reiniciou antes de responder. Confira se ela já fez o que você pediu antes de enviar de novo.",
-            "sistema"
+        devolverPendente(
+            "A KORA reiniciou antes de responder. Confira se ela já fez o que você pediu antes de enviar de novo."
         );
         return;
     }
     pendente.servidor = idDoServidor;
-    socket.send(JSON.stringify({ id: pendente.id, mensagem: pendente.mensagem, voz: pendente.voz }));
+    guardarPendente();
+    const { id, mensagem, voz, falada, confirmacao, opcao, foto_perdida } = pendente;
+    const foto = pendente.foto ? fotoEmBase64(pendente.foto) : undefined;
+    socket.send(JSON.stringify({ id, mensagem, foto, foto_perdida, voz, falada, confirmacao, opcao }));
 }
 
 function conectar() {
@@ -322,6 +522,7 @@ function conectar() {
     if (tokenRecusado) return;
 
     conectado = false;
+    encerrarRecebimentoDaFala();
     // O plano gratuito do Render hiberna: a primeira conexao pode levar perto de um minuto.
     mostrarStatus(idDoServidor ? "Reconectando…" : "Acordando a KORA…");
 
@@ -329,7 +530,6 @@ function conectar() {
     const novo = new WebSocket(
         `${protocolo}://${window.location.host}/ws?token=${encodeURIComponent(tokenDeAcesso)}`
     );
-    novo.binaryType = "arraybuffer";
     const anterior = socket;
     socket = novo;
     if (anterior) anterior.close();
@@ -340,12 +540,16 @@ function conectar() {
     novo.addEventListener("close", (evento) => {
         if (novo !== socket) return;
         conectado = false;
+        encerrarRecebimentoDaFala();
         if (evento.code === 1008) {
             tokenRecusado = true;
-            window.localStorage.removeItem("kora_token");
-            mostrarStatus("");
+            guardar("localStorage", "kora_token", null);
+            mostrarStatus("Sem acesso");
             adicionarMensagem("Token de acesso inválido. Recarregue a página para tentar de novo.", "sistema");
-            concluirPendente();
+            // Continua no localStorage: vai com o token certo, depois de recarregar.
+            pendente = null;
+            atualizarEntrada();
+            atualizarOrbe();
             return;
         }
         mostrarStatus(idDoServidor ? "Reconectando…" : "Acordando a KORA…");
@@ -360,29 +564,34 @@ function receber(conteudo) {
     clearTimeout(temporizadorPong);
     temporizadorPong = null;
 
-    if (conteudo instanceof ArrayBuffer) {
-        tocarFala(conteudo);
-        return;
-    }
-
     const dados = JSON.parse(conteudo);
     if (dados.tipo === "ola") {
         conectado = true;
         tentativas = 0;
         idDoServidor = dados.servidor;
         mostrarStatus("");
+        painel.atualizar();
         enviarPendente();
+        atualizarOrbe();
     } else if (dados.tipo === "resposta") {
         if (!pendente || dados.id !== pendente.id) return;
-        esperandoAudio = pendente.voz && vozAtiva;
+        if (pendente.voz && vozAtiva) {
+            fala = { id: dados.id, fila: [], tocando: false, comecou: false, completa: false };
+        } else if (pendente.voz) {
+            calar(dados.id);
+        }
         concluirPendente();
         adicionarResposta(dados);
+        painel.mostrarUso(dados.acoes);
+        // A KORA pode ter mexido na agenda ou nas notas.
+        if (dados.acoes && dados.acoes.length) painel.atualizar();
         orbe.pulso();
     } else if (dados.tipo === "erro") {
         if (pendente && dados.id === pendente.id) concluirPendente();
         adicionarMensagem(`Erro: ${dados.mensagem}`, "sistema");
+    } else if (dados.tipo === "fala") {
+        receberFala(dados);
     } else if (dados.tipo === "aviso") {
-        esperandoAudio = false;
         adicionarMensagem(dados.mensagem, "sistema");
     }
 }
@@ -400,19 +609,31 @@ function verificarConexao() {
     }
     if (temporizadorPong) return;
     socket.send(JSON.stringify({ tipo: "ping" }));
-    temporizadorPong = setTimeout(conectar, PRAZO_PONG_MS);
+    esperarPong();
+}
+
+function esperarPong() {
+    // Em rede lenta, o ping espera na fila atras da foto: enquanto ela sobe, a conexao esta viva.
+    const naFila = socket.bufferedAmount;
+    const prazo = pendente && pendente.foto ? PRAZO_PONG_COM_FOTO_MS : PRAZO_PONG_MS;
+    temporizadorPong = setTimeout(() => {
+        if (socket.bufferedAmount < naFila) esperarPong();
+        else conectar();
+    }, prazo);
 }
 
 document.addEventListener("visibilitychange", () => {
-    if (!document.hidden) verificarConexao();
+    if (document.hidden) return;
+    verificarConexao();
+    painel.atualizarSeVelho();
 });
 window.addEventListener("online", verificarConexao);
 window.addEventListener("pageshow", (evento) => {
     if (evento.persisted) verificarConexao();
 });
-// So enquanto ha resposta a caminho: um ping constante impediria o Render de hibernar.
+// So enquanto ha resposta ou fala a caminho: um ping constante impediria o Render de hibernar.
 setInterval(() => {
-    if (pendente && conectado && !document.hidden) verificarConexao();
+    if ((pendente || (fala && !fala.completa)) && conectado && !document.hidden) verificarConexao();
 }, INTERVALO_PING_MS);
 
 function novoId() {
@@ -420,12 +641,31 @@ function novoId() {
     return crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
 
-function enviarMensagem(mensagem) {
-    if (!mensagem || pendente || tokenRecusado) return false;
+function enviarMensagem(mensagem, { confirmacao = null, opcao = null, foto = null } = {}) {
+    if ((!mensagem && !foto) || pendente || tokenRecusado || fotoEmPreparo) return false;
+    const tocouEmBotao = Boolean(confirmacao || opcao);
+    // Tocar em um botao no meio de uma conversa por voz nao encerra a conversa.
+    const continuaPorVoz = mensagemFalada || (tocouEmBotao && conversaPorVoz);
     pararFala();
-    conversaPorVoz = mensagemFalada;
-    adicionarMensagem(mensagem, "usuario");
-    pendente = { id: novoId(), mensagem, voz: vozAtiva, servidor: null };
+    conversaPorVoz = continuaPorVoz;
+    // O microfone pode ter reaberto depois da pergunta: sem isso, ouviria algo que ja nao da para enviar.
+    if (tocouEmBotao && reconhecimentoDeVoz) reconhecimentoDeVoz.abort();
+    const bolha = adicionarMensagem(mensagem, "usuario");
+    if (foto) mostrarFotoNaBolha(bolha, foto);
+    // Qualquer mensagem responde ou descarta o pedido e as opcoes anteriores.
+    chat.querySelectorAll(".pedido button, .opcoes button").forEach((botao) => (botao.disabled = true));
+    pendente = {
+        id: novoId(),
+        mensagem,
+        foto,
+        voz: vozAtiva,
+        falada: conversaPorVoz,
+        servidor: null,
+        criadaEm: Date.now(),
+        confirmacao,
+        opcao,
+    };
+    guardarPendente();
     atualizarEntrada();
     atualizarOrbe();
     enviarPendente();
@@ -433,25 +673,35 @@ function enviarMensagem(mensagem) {
 }
 
 function guardarRascunho() {
-    window.sessionStorage.setItem(CHAVE_RASCUNHO, campoMensagem.value);
+    guardar("sessionStorage", CHAVE_RASCUNHO, campoMensagem.value);
 }
 
 campoMensagem.addEventListener("input", guardarRascunho);
 
 formulario.addEventListener("submit", (evento) => {
     evento.preventDefault();
-    if (enviarMensagem(campoMensagem.value.trim())) {
+    if (enviarMensagem(campoMensagem.value.trim(), { foto: fotoEscolhida })) {
+        removerFoto();
         campoMensagem.value = "";
         guardarRascunho();
     }
 });
 
-chat.addEventListener("click", (evento) => {
-    const sugestao = evento.target.closest("[data-mensagem]");
-    if (sugestao) enviarMensagem(sugestao.dataset.mensagem);
+document.querySelector(".sugestoes").addEventListener("click", (evento) => {
+    const sugestao = evento.target.closest("button");
+    if (!sugestao) return;
+    if (sugestao.dataset.mensagem) {
+        enviarMensagem(sugestao.dataset.mensagem);
+        return;
+    }
+    // So o comeco da pergunta: a pessoa completa.
+    campoMensagem.value = sugestao.dataset.comeco;
+    guardarRascunho();
+    campoMensagem.focus();
 });
 
-campoMensagem.value = window.sessionStorage.getItem(CHAVE_RASCUNHO) || "";
+campoMensagem.value = lerGuardado("sessionStorage", CHAVE_RASCUNHO) || "";
+restaurarPendente();
 atualizarEntrada();
 atualizarOrbe();
 conectar();

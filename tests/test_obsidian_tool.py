@@ -210,3 +210,11 @@ def test_write_note_pull_rebase_antes_de_editar(vault_git):
 
     assert (vault_git / "concorrente.md").is_file()
     assert (vault_git / "Diario" / "nova.md").is_file()
+
+
+@pytest.mark.parametrize("caminho", ["Projetos/../Pessoal/segredo.md", "Projetos\\..\\Pessoal\\segredo.md", "./Pessoal/segredo.md", "pessoal/segredo.md"])
+def test_pasta_bloqueada_nao_abre_por_caminho_disfarcado(vault, caminho):
+    with pytest.raises(ot.VaultError, match="bloqueada"):
+        ot.read_note(caminho, vault_path=str(vault))
+    with pytest.raises(ot.VaultError, match="bloqueada"):
+        ot.write_note(caminho, "novo", vault_path=str(vault))

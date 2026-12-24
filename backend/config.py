@@ -18,6 +18,9 @@ PORT = int(os.getenv("PORT", "8000"))
 # Vazio: mostra o nome da nota sem link.
 OBSIDIAN_VAULT_NOME = os.getenv("OBSIDIAN_VAULT_NOME", "Meu-Vault-Obsidian")
 
+# Primeiro nome, para a saudacao da tela. Vazio: a tela so diz "Bom dia".
+NOME_USUARIO = os.getenv("NOME_USUARIO", "Bernardo").strip()
+
 # Pastas do Vault que o assistente nunca le, escreve, lista ou inclui em
 # buscas (nem sequer aparecem como existentes). Lista separada por virgulas.
 VAULT_PASTAS_BLOQUEADAS = [
@@ -44,7 +47,7 @@ INDICE_BRANCH = os.getenv("INDICE_BRANCH", "kora-indice").strip()
 # ainda pode ler e escrever nelas.
 INDICE_EXCLUIR = [
     padrao.strip()
-    for padrao in os.getenv("INDICE_EXCLUIR", "Diario/Briefing-*,Templates/*").split(",")
+    for padrao in os.getenv("INDICE_EXCLUIR", "Diario/Briefing-*,Templates/*,Memoria/Lembretes.md").split(",")
     if padrao.strip()
 ]
 

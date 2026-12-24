@@ -99,7 +99,7 @@ def _embeddings(textos: list[str], task_type: str) -> list[bytes]:
     return vetores
 
 
-def _excluida(caminho: str) -> bool:
+def excluida(caminho: str) -> bool:
     return any(fnmatch.fnmatch(caminho, padrao) for padrao in config.INDICE_EXCLUIR)
 
 
@@ -113,7 +113,7 @@ def atualizar_pedacos(vault_path: str | None = None, caminho_banco: str | None =
     contagem = {"novas": 0, "atualizadas": 0, "removidas": 0, "total": 0}
     with _trava_notas, _conectar(caminho_banco) as conexao, conexao:
         existentes = dict(conexao.execute("SELECT caminho, hash FROM notas").fetchall())
-        atuais = [nota for nota in obsidian_tool.list_notes(vault_path=vault_path) if not _excluida(nota)]
+        atuais = [nota for nota in obsidian_tool.list_notes(vault_path=vault_path) if not excluida(nota)]
         contagem["total"] = len(atuais)
 
         for caminho in set(existentes) - set(atuais):

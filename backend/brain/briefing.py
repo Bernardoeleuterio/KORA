@@ -37,12 +37,14 @@ def _notas_recentes_do_diario(vault_path: str | None = None) -> list[str]:
 
 def _compromissos_de_hoje() -> str:
     try:
-        eventos = google_agenda.listar_eventos()
+        eventos, ha_mais = google_agenda.listar_eventos()
     except google_agenda.GoogleAgendaError:
         return "(Google Agenda nao configurado)"
     if not eventos:
         return "(nenhum compromisso na agenda para hoje)"
     linhas = [f"- {evento['titulo']} ({evento['inicio']} - {evento['fim']})" for evento in eventos]
+    if ha_mais:
+        linhas.append("(ha mais compromissos hoje alem destes)")
     return "\n".join(linhas)
 
 

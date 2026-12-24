@@ -1,3 +1,5 @@
+import pytest
+
 from backend.brain import tools
 
 
@@ -95,17 +97,23 @@ def test_buscar_notas_por_significado_chama_busca_semantica(monkeypatch):
     assert chamadas == ["assunto sobre IA"]
 
 
-def test_listar_eventos_agenda_chama_google_agenda(monkeypatch):
+@pytest.mark.parametrize("ha_mais", [False, True])
+def test_listar_eventos_agenda_marca_terceiros_e_avisa_se_faltou_evento(monkeypatch, ha_mais):
     chamadas = []
+    meu = {"id": "a", "titulo": "Reuniao", "de_terceiros": False}
+    convite = {"id": "b", "titulo": "Convite", "de_terceiros": True}
     monkeypatch.setattr(
         tools.google_agenda,
         "listar_eventos",
-        lambda inicio, fim: chamadas.append((inicio, fim)) or [{"titulo": "Reuniao"}],
+        lambda inicio, fim: chamadas.append((inicio, fim)) or ([meu, convite], ha_mais),
     )
 
     resultado = tools.listar_eventos_agenda(dias=3)
 
-    assert resultado == [{"titulo": "Reuniao"}]
+    assert resultado[-2:] == [meu, convite]
+    avisos = [item["aviso"] for item in resultado[:-2]]
+    assert any("de_terceiros=true" in aviso for aviso in avisos)
+    assert any("Lista incompleta" in aviso for aviso in avisos) == ha_mais
     assert len(chamadas) == 1
     inicio, fim = chamadas[0]
     assert (fim - inicio).days == 3
@@ -189,6 +197,14 @@ def test_ferramentas_registra_todas_as_funcoes():
         tools.buscar_notas_por_significado,
         tools.listar_eventos_agenda,
         tools.criar_evento_agenda,
+        tools.mudar_evento_agenda,
+        tools.buscar_horarios_livres,
         tools.remover_evento_agenda,
         tools.registrar_memoria,
+        tools.opcoes.mostrar_opcoes,
+        tools.ver_ultimas_mudancas,
+        tools.desfazer_ultima_mudanca,
+        tools.criar_lembrete_por_assunto,
+        tools.listar_lembretes,
+        tools.concluir_lembrete,
     ]

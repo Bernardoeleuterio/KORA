@@ -1,6 +1,6 @@
 from google.genai import types
 
-from backend.brain import acoes
+from backend.brain import acoes, confirmacao
 
 
 class FakeResposta:
@@ -45,6 +45,35 @@ def test_nao_mostra_acao_que_falhou_nem_memoria_recusada():
     )
 
     assert resultado == []
+
+
+def test_evento_recusado_por_conflito_nao_aparece_como_criado():
+    recusa = {"situacao": confirmacao.NAO_FEITO, "mensagem": "Não marquei"}
+    resultado = acoes.listar(
+        FakeResposta(
+            ("criar_evento_agenda", {"titulo": "Dentista"}, {"result": recusa}),
+            ("mudar_evento_agenda", {"evento_id": "x"}, {"result": recusa}),
+        )
+    )
+
+    assert resultado == []
+
+
+def test_mostra_conflito_autorizado_mudanca_e_procura():
+    mudou = {"antes": {"titulo": "Dentista"}, "depois": {}, "mudanca": "para 11/08/2026 às 14:00"}
+    resultado = acoes.listar(
+        FakeResposta(
+            ("criar_evento_agenda", {"titulo": "Aula"}, {"result": {"id": "1", "conflitos": [{"id": "2"}]}}),
+            ("mudar_evento_agenda", {"evento_id": "x"}, {"result": mudou}),
+            ("buscar_horarios_livres", {"data_inicial": "2026-08-10"}, {"result": {"dias": []}}),
+        )
+    )
+
+    assert [a["texto"] for a in resultado] == [
+        "Criou o evento Aula, junto com outro compromisso",
+        "Mudou o evento Dentista para 11/08/2026 às 14:00",
+        "Procurou horários livres na agenda",
+    ]
 
 
 def test_resposta_sem_ferramentas_nao_tem_acoes():

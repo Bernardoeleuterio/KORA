@@ -1,0 +1,13 @@
+.opcoes {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 12px;
+}
+
+.opcoes .hud-botao {
+    min-width: 44px;
+    max-width: 100%;
+    text-align: left;
+    overflow-wrap: anywhere;
+}

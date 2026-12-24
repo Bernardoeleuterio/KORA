@@ -12,7 +12,7 @@ from google.genai import errors, types
 from openai import AsyncOpenAI, OpenAI
 
 from backend import config
-from backend.brain import memoria
+from backend.brain import imagem, memoria
 
 logger = logging.getLogger("kora.llm")
 
@@ -31,6 +31,12 @@ INSTRUCAO_SISTEMA_PADRAO = (
     "O usuario com quem voce esta conversando se chama Bernardo: ele e o criador da KORA, "
     "responsavel pelo seu desenvolvimento. "
     "A tela mostra Markdown, blocos de codigo e diagramas (bloco ```mermaid, so quando pedirem um diagrama)."
+)
+
+INSTRUCAO_FALADA = (
+    "Esta pergunta foi falada e a resposta sera ouvida: comece direto pela resposta e use poucas frases curtas, "
+    "sem tabelas, codigo nem listas longas. Se houver mais a dizer, ofereca os detalhes no fim. "
+    "Se o usuario pedir uma explicacao detalhada, explique por completo, em texto corrido."
 )
 
 DIAS_DA_SEMANA = (
@@ -148,11 +154,18 @@ def _data_e_hora() -> str:
     return f"Agora: {DIAS_DA_SEMANA[agora.weekday()]}, {agora:%Y-%m-%d %H:%M} (horario de Brasilia, UTC-03:00)."
 
 
-def _resolver_instrucao(system_instruction: str | None, pode_registrar: bool) -> str | None:
+def _resolver_instrucao(system_instruction: str | None, pode_registrar: bool, falada: bool = False) -> str | None:
     """Inclui a data atual e a memoria sobre o usuario na instrucao padrao; instrucoes proprias (ex: briefing) ficam como estao."""
     if system_instruction != INSTRUCAO_SISTEMA_PADRAO:
         return system_instruction
-    return memoria.instrucao_com_memoria(f"{system_instruction}\n\n{_data_e_hora()}", pode_registrar)
+    instrucao = f"{system_instruction}\n\n{_data_e_hora()}"
+    if falada:
+        instrucao += f"\n\n{INSTRUCAO_FALADA}"
+    return memoria.instrucao_com_memoria(instrucao, pode_registrar)
+
+
+def _com_contexto(instrucao: str | None, contexto: str) -> str | None:
+    return "\n\n".join(filter(None, [instrucao, contexto])) or None
 
 
 def _montar_conteudo_gemini(pergunta: str, historico: list[dict] | None) -> list[types.Content]:
@@ -221,6 +234,9 @@ def perguntar(
     system_instruction: str | None = INSTRUCAO_SISTEMA_PADRAO,
     model: str = MODELO_PADRAO,
     historico: list[dict] | None = None,
+    foto: imagem.Foto | None = None,
+    falada: bool = False,
+    contexto: str = "",
 ) -> types.GenerateContentResponse:
     """Envia uma pergunta ao Gemini (com Function Calling/Tools opcional) e retorna a resposta.
 
@@ -228,32 +244,54 @@ def perguntar(
     `{"papel": "usuario"|"kora", "conteudo": str}`, ver backend/brain/historico.py)
     incluida antes de `pergunta`, para o modelo manter contexto entre sessoes.
 
+    `falada` pede uma resposta curta, boa de ouvir (vale para a instrucao padrao).
+
     Se a cota do Gemini estiver esgotada (HTTP 429), cai automaticamente para
     o fallback (`MODELO_FALLBACK`, via OpenRouter). O fallback nao suporta
     Function Calling: se `tools` for informado, as ferramentas do Vault
     ficam indisponiveis nessa resposta.
+
+    `foto` acompanha `pergunta`. O fallback so le texto: com foto nova, ele nem
+    e chamado, para nao responder como se tivesse visto a imagem.
+
+    `contexto` vai no fim da instrucao de sistema, so nesta pergunta.
     """
     uso.registrar_chamada()
 
     client = _get_client()
     cfg = types.GenerateContentConfig(
-        tools=tools, system_instruction=_resolver_instrucao(system_instruction, pode_registrar=bool(tools))
+        tools=tools,
+        system_instruction=_com_contexto(_resolver_instrucao(system_instruction, bool(tools), falada), contexto),
     )
     conteudo = _montar_conteudo_gemini(pergunta, historico)
+    if foto:
+        instrucao_foto = imagem.INSTRUCAO_FOTO
+        if foto.anterior:
+            instrucao_foto += f" {imagem.INSTRUCAO_FOTO_ANTERIOR}"
+        cfg.system_instruction = "\n\n".join(filter(None, [cfg.system_instruction, instrucao_foto]))
+        conteudo[-1].parts.append(types.Part.from_bytes(data=foto.dados, mime_type=foto.tipo))
     try:
         resposta = client.models.generate_content(model=model, contents=conteudo, config=cfg)
     except httpx.TimeoutException as erro:
         raise GeminiDemorouDemais("O Gemini demorou demais para responder. Tente de novo.") from erro
     except errors.ClientError as erro:
+        if foto and erro.code == 400 and "image" in str(erro).lower():
+            raise imagem.FotoInvalida(imagem.FOTO_ILEGIVEL) from erro
         if not _eh_erro_de_cota(erro):
             raise
+        if foto and not foto.anterior:
+            logger.warning("Gemini indisponivel (cota excedida); o fallback nao le fotos")
+            return RespostaFallback(imagem.RESPOSTA_SEM_VER_A_FOTO)
         if tools:
             logger.warning(
                 "Fallback (%s) nao suporta Function Calling; ferramentas do Vault indisponiveis nesta resposta.",
                 MODELO_FALLBACK,
             )
         logger.warning("Gemini indisponivel (cota excedida); usando fallback %s", MODELO_FALLBACK)
-        return _perguntar_fallback(pergunta, _resolver_instrucao(system_instruction, pode_registrar=False), historico)
+        instrucao = _com_contexto(_resolver_instrucao(system_instruction, False, falada), contexto)
+        if foto:
+            instrucao = "\n\n".join(filter(None, [instrucao, imagem.INSTRUCAO_SEM_VER_A_FOTO]))
+        return _perguntar_fallback(pergunta, instrucao, historico)
 
     uso.registrar_uso(resposta.usage_metadata)
     return resposta

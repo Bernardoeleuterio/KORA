@@ -3,6 +3,7 @@
 from urllib.parse import quote
 
 from backend import config
+from backend.brain import confirmacao, lembretes, opcoes
 
 MAX_NOTAS_POR_BUSCA = 5
 
@@ -15,7 +16,12 @@ def _acao(icone: str, texto: str, nota: str | None = None) -> dict:
     return acao
 
 
-def _descrever(nome: str, args: dict, resultado: object) -> list[dict]:
+def descrever(nome: str, args: dict, resultado: object) -> list[dict]:
+    if isinstance(resultado, dict) and resultado.get("situacao") == confirmacao.AGUARDANDO:
+        # Nada foi feito: o pedido aparece a parte, com os botoes.
+        return []
+    if confirmacao.foi_recusada(resultado):
+        return []
     caminho = str(args.get("caminho_relativo", ""))
     nome_da_nota = caminho.removesuffix(".md")
     if nome == "ler_nota":
@@ -36,15 +42,38 @@ def _descrever(nome: str, args: dict, resultado: object) -> list[dict]:
     if nome == "listar_eventos_agenda":
         return [_acao("📅", "Consultou a agenda")]
     if nome == "criar_evento_agenda":
-        return [_acao("📅", f"Criou o evento {args.get('titulo', '')}")]
+        junto = isinstance(resultado, dict) and resultado.get("conflitos")
+        return [_acao("📅", f"Criou o evento {args.get('titulo', '')}{', junto com outro compromisso' if junto else ''}")]
+    if nome == "mudar_evento_agenda" and isinstance(resultado, dict):
+        return [_acao("📅", f"Mudou o evento {resultado['antes']['titulo']} {resultado['mudanca']}")]
+    if nome == "buscar_horarios_livres":
+        return [_acao("📅", "Procurou horários livres na agenda")]
     if nome == "remover_evento_agenda":
         return [_acao("🗑️", "Removeu um evento da agenda")]
+    if nome == "ver_ultimas_mudancas":
+        return [_acao("🕘", "Consultou as últimas mudanças")]
+    if nome in ("desfazer_ultima_mudanca", "desfazer_mudanca") and isinstance(resultado, dict):
+        return [_acao("↩️", resultado["feito"], resultado["nota"])]
     if nome == "registrar_memoria":
         # A ferramenta devolve a recusa como texto, sem erro.
         if str(resultado).startswith("Registrado em "):
             return [_acao("🧠", "Anotou na memória", str(resultado).removeprefix("Registrado em "))]
         return []
+    if nome == opcoes.NOME_DA_FERRAMENTA:
+        # Os proprios botoes ja aparecem na tela.
+        return []
+    if nome == "criar_lembrete_por_assunto" and isinstance(resultado, dict):
+        return [_acao("🔔", f"Criou um lembrete sobre {resultado.get('criado', '')}", lembretes.NOTA)]
+    if nome == "listar_lembretes":
+        return [_acao("🔔", "Consultou os lembretes", lembretes.NOTA)]
+    if nome == "concluir_lembrete" and isinstance(resultado, dict):
+        verbo = "Cancelou" if resultado.get("situacao") == lembretes.CANCELADO else "Concluiu"
+        return [_acao("🔔", f"{verbo} o lembrete “{resultado.get('lembrar', '')}”", lembretes.NOTA)]
     return [_acao("⚙️", nome)]
+
+
+def lembrou(texto: str) -> dict:
+    return _acao("🔔", f"Lembrou: {texto}", lembretes.NOTA)
 
 
 def listar(resposta) -> list[dict]:
@@ -64,7 +93,7 @@ def listar(resposta) -> list[dict]:
                 retorno = parte.function_response.response or {}
                 if "error" in retorno:
                     continue
-                for acao in _descrever(nome, chamada.args or {}, retorno.get("result")):
+                for acao in descrever(nome, chamada.args or {}, retorno.get("result")):
                     if acao not in acoes:
                         acoes.append(acao)
     return acoes
