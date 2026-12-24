@@ -155,6 +155,10 @@ def _resolver_instrucao(system_instruction: str | None, pode_registrar: bool) ->
     return memoria.instrucao_com_memoria(f"{system_instruction}\n\n{_data_e_hora()}", pode_registrar)
 
 
+def _com_contexto(instrucao: str | None, contexto: str) -> str | None:
+    return "\n\n".join(filter(None, [instrucao, contexto])) or None
+
+
 def _montar_conteudo_gemini(pergunta: str, historico: list[dict] | None) -> list[types.Content]:
     conteudo = [
         types.Content(role="model" if turno["papel"] == "kora" else "user", parts=[types.Part(text=turno["conteudo"])])
@@ -221,6 +225,7 @@ def perguntar(
     system_instruction: str | None = INSTRUCAO_SISTEMA_PADRAO,
     model: str = MODELO_PADRAO,
     historico: list[dict] | None = None,
+    contexto: str = "",
 ) -> types.GenerateContentResponse:
     """Envia uma pergunta ao Gemini (com Function Calling/Tools opcional) e retorna a resposta.
 
@@ -232,12 +237,15 @@ def perguntar(
     o fallback (`MODELO_FALLBACK`, via OpenRouter). O fallback nao suporta
     Function Calling: se `tools` for informado, as ferramentas do Vault
     ficam indisponiveis nessa resposta.
+
+    `contexto` vai no fim da instrucao de sistema, so nesta pergunta.
     """
     uso.registrar_chamada()
 
     client = _get_client()
     cfg = types.GenerateContentConfig(
-        tools=tools, system_instruction=_resolver_instrucao(system_instruction, pode_registrar=bool(tools))
+        tools=tools,
+        system_instruction=_com_contexto(_resolver_instrucao(system_instruction, pode_registrar=bool(tools)), contexto),
     )
     conteudo = _montar_conteudo_gemini(pergunta, historico)
     try:
@@ -253,7 +261,8 @@ def perguntar(
                 MODELO_FALLBACK,
             )
         logger.warning("Gemini indisponivel (cota excedida); usando fallback %s", MODELO_FALLBACK)
-        return _perguntar_fallback(pergunta, _resolver_instrucao(system_instruction, pode_registrar=False), historico)
+        instrucao = _com_contexto(_resolver_instrucao(system_instruction, pode_registrar=False), contexto)
+        return _perguntar_fallback(pergunta, instrucao, historico)
 
     uso.registrar_uso(resposta.usage_metadata)
     return resposta

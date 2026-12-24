@@ -411,7 +411,14 @@ def test_nome_do_evento_nao_leva_marcacao_nem_texto_longo_para_a_pergunta():
 
 @pytest.mark.parametrize(
     "ferramenta",
-    [tools.criar_ou_editar_nota, tools.criar_evento_agenda, tools.remover_evento_agenda, tools.registrar_memoria],
+    [
+        tools.criar_ou_editar_nota,
+        tools.criar_evento_agenda,
+        tools.remover_evento_agenda,
+        tools.registrar_memoria,
+        tools.criar_lembrete_por_assunto,
+        tools.concluir_lembrete,
+    ],
 )
 def test_gemini_ve_a_ferramenta_como_antes(ferramenta):
     cliente = CLIENTE._api_client

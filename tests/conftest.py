@@ -6,7 +6,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from backend import config  # noqa: E402
-from backend.brain import confirmacao  # noqa: E402
+from backend.brain import confirmacao, lembretes  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -20,3 +20,8 @@ def vault_isolado(monkeypatch, tmp_path):
 def sem_pedido_pendente(monkeypatch):
     monkeypatch.setattr(confirmacao, "_pedidos", {})
     monkeypatch.setattr(confirmacao, "_ultimo_pedido", None)
+
+
+@pytest.fixture(autouse=True)
+def sem_avisos_por_gravar(monkeypatch):
+    monkeypatch.setattr(lembretes, "_por_gravar", {})

@@ -1,12 +1,18 @@
 """Leitura, escrita e sincronizacao via Git de notas do Vault do Obsidian."""
 
 import fnmatch
+import threading
 from collections.abc import Callable
 from pathlib import Path
 
 import git
 
 from backend import config
+
+
+# Duas escritas ao mesmo tempo disputariam o Git: ha gravacoes em segundo plano (ver lembretes.py).
+_trava_escrita = threading.Lock()
+MAX_ESPERA_ESCRITA = 60
 
 
 class VaultError(Exception):
@@ -141,14 +147,19 @@ def transform_note(
     em outro aparelho.
     """
     root, target = _resolve_path(relative_path, vault_path)
-    _git_pull_rebase(root)
+    if not _trava_escrita.acquire(timeout=MAX_ESPERA_ESCRITA):
+        raise VaultError("Outra gravacao no Vault ainda nao terminou")
+    try:
+        _git_pull_rebase(root)
 
-    ja_existia = target.is_file()
-    target.parent.mkdir(parents=True, exist_ok=True)
-    atual = target.read_text(encoding="utf-8") if ja_existia else ""
-    target.write_text(transformar(atual), encoding="utf-8")
+        ja_existia = target.is_file()
+        target.parent.mkdir(parents=True, exist_ok=True)
+        atual = target.read_text(encoding="utf-8") if ja_existia else ""
+        target.write_text(transformar(atual), encoding="utf-8")
 
-    acao = "atualiza" if ja_existia else "cria"
-    mensagem = commit_message or f"docs: {acao} nota {relative_path}"
-    _git_commit_and_push(root, target, mensagem)
+        acao = "atualiza" if ja_existia else "cria"
+        mensagem = commit_message or f"docs: {acao} nota {relative_path}"
+        _git_commit_and_push(root, target, mensagem)
+    finally:
+        _trava_escrita.release()
     return target

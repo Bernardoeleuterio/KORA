@@ -14,7 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from backend import config
-from backend.brain import acoes, briefing, busca_semantica, confirmacao, historico, llm, tools
+from backend.brain import acoes, briefing, busca_semantica, confirmacao, historico, lembretes, llm, tools
 from backend.voice import tts
 
 logger = logging.getLogger("kora.servidor")
@@ -66,16 +66,22 @@ class Resposta(BaseModel):
 
 def _perguntar_ao_gemini(mensagem: str, desconfiar: bool) -> Resposta:
     """Pergunta ao Gemini com as ferramentas e o historico recente."""
+    do_assunto = lembretes.para_mensagem(mensagem)
+    extras = {"contexto": lembretes.contexto(do_assunto)} if do_assunto else {}
     turnos_anteriores = historico.carregar_recentes()
     with confirmacao.novo_turno(desconfiar) as turno:
-        resposta = llm.perguntar(mensagem, tools=tools.FERRAMENTAS, historico=turnos_anteriores)
+        resposta = llm.perguntar(mensagem, tools=tools.FERRAMENTAS, historico=turnos_anteriores, **extras)
     pedido = confirmacao.concluir_turno(turno)
-    texto = pedido.perguntar_depois_de(resposta.text) if pedido else resposta.text
+    texto, lembrados = resposta.text, []
+    if texto and do_assunto:
+        texto, lembrados = lembretes.completar_resposta(texto, do_assunto)
+    if pedido:
+        texto = pedido.perguntar_depois_de(texto)
     aviso = AVISO_SEM_FERRAMENTAS if getattr(resposta, "sem_ferramentas", False) else None
     return Resposta(
         # O Gemini pode terminar sem texto depois de usar ferramentas.
         texto=texto or RESPOSTA_VAZIA,
-        acoes=acoes.listar(resposta),
+        acoes=acoes.listar(resposta) + [acoes.lembrou(lembrete.texto) for lembrete in lembrados],
         aviso=aviso,
         confirmacao=pedido.para_tela() if pedido else None,
     )
