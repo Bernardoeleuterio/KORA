@@ -135,6 +135,22 @@ def test_criar_evento_agenda_chama_google_agenda(monkeypatch):
     ]
 
 
+def test_criar_evento_agenda_sem_fuso_usa_horario_de_brasilia(monkeypatch):
+    chamadas = []
+    monkeypatch.setattr(tools.google_agenda, "criar_evento", lambda *args: chamadas.append(args))
+
+    tools.criar_evento_agenda("Dentista", "2026-12-24T14:00:00", "2026-12-24T15:00:00")
+
+    assert chamadas[0][1].isoformat() == "2026-12-24T14:00:00-03:00"
+
+
+def test_ler_secao_da_nota_devolve_so_a_secao_ou_os_titulos(monkeypatch):
+    monkeypatch.setattr(tools.obsidian_tool, "read_note", lambda caminho: "# Nota\n\n## Um\nalfa\n\n## Dois\nbeta")
+
+    assert tools.ler_secao_da_nota("a.md", "Nota > Dois") == "## Dois\nbeta"
+    assert "Nota > Um" in tools.ler_secao_da_nota("a.md", "Tres")
+
+
 def test_remover_evento_agenda_chama_google_agenda(monkeypatch):
     chamadas = []
     monkeypatch.setattr(
@@ -164,6 +180,7 @@ def test_registrar_memoria_devolve_a_recusa_para_o_modelo():
 def test_ferramentas_registra_todas_as_funcoes():
     assert tools.FERRAMENTAS == [
         tools.ler_nota,
+        tools.ler_secao_da_nota,
         tools.listar_notas,
         tools.listar_pasta,
         tools.criar_ou_editar_nota,

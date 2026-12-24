@@ -1,6 +1,7 @@
 """Servidor FastAPI do KORA: rotas de chat (texto e WebSocket) e frontend estatico."""
 
 import base64
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, WebSocket, WebSocketDisconnect, status
@@ -9,14 +10,22 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from backend import config
-from backend.brain import briefing, historico, llm, tools
+from backend.brain import briefing, busca_semantica, historico, llm, tools
 from backend.voice import tts
 
 DIRETORIO_FRONTEND = Path(__file__).resolve().parent.parent / "frontend"
 
 RESPOSTA_VAZIA = "Nao consegui formular uma resposta. Pode perguntar de novo?"
 
-app = FastAPI(title="KORA")
+
+@asynccontextmanager
+async def ciclo_de_vida(_: FastAPI):
+    # Adianta o indice da busca enquanto o usuario ainda esta escrevendo.
+    busca_semantica.atualizar_em_segundo_plano()
+    yield
+
+
+app = FastAPI(title="KORA", lifespan=ciclo_de_vida)
 
 
 class MensagemChat(BaseModel):

@@ -3,6 +3,7 @@
 import logging
 import time
 from collections import deque
+from datetime import datetime
 from typing import AsyncIterator
 
 import httpx
@@ -29,6 +30,16 @@ INSTRUCAO_SISTEMA_PADRAO = (
     "Voce e a KORA, uma assistente pessoal de IA do genero feminino: fale de si mesma no feminino. "
     "O usuario com quem voce esta conversando se chama Bernardo: ele e o criador da KORA, "
     "responsavel pelo seu desenvolvimento."
+)
+
+DIAS_DA_SEMANA = (
+    "segunda-feira",
+    "terca-feira",
+    "quarta-feira",
+    "quinta-feira",
+    "sexta-feira",
+    "sabado",
+    "domingo",
 )
 
 # Salvaguarda local (nao e o limite oficial da cota do Gemini): evita que um
@@ -130,11 +141,17 @@ def _eh_erro_de_cota(erro: Exception) -> bool:
     return isinstance(erro, errors.ClientError) and erro.code == 429
 
 
+def _data_e_hora() -> str:
+    """O modelo nao sabe que dia e hoje: sem isso, "amanha as 14h" vira um chute."""
+    agora = datetime.now(memoria.FUSO_BRASILIA)
+    return f"Agora: {DIAS_DA_SEMANA[agora.weekday()]}, {agora:%Y-%m-%d %H:%M} (horario de Brasilia, UTC-03:00)."
+
+
 def _resolver_instrucao(system_instruction: str | None, pode_registrar: bool) -> str | None:
-    """Inclui a memoria sobre o usuario na instrucao padrao; instrucoes proprias (ex: briefing) ficam como estao."""
+    """Inclui a data atual e a memoria sobre o usuario na instrucao padrao; instrucoes proprias (ex: briefing) ficam como estao."""
     if system_instruction != INSTRUCAO_SISTEMA_PADRAO:
         return system_instruction
-    return memoria.instrucao_com_memoria(system_instruction, pode_registrar)
+    return memoria.instrucao_com_memoria(f"{system_instruction}\n\n{_data_e_hora()}", pode_registrar)
 
 
 def _montar_conteudo_gemini(pergunta: str, historico: list[dict] | None) -> list[types.Content]:

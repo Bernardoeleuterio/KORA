@@ -12,3 +12,4 @@ from backend import config  # noqa: E402
 def vault_isolado(monkeypatch, tmp_path):
     """Impede que os testes leiam ou escrevam no Vault real configurado no .env."""
     monkeypatch.setattr(config, "OBSIDIAN_VAULT_PATH", str(tmp_path / "vault-inexistente"))
+    monkeypatch.setattr(config, "INDICE_SEMANTICO_DB_PATH", str(tmp_path / "indice.db"))

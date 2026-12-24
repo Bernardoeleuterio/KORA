@@ -7,16 +7,33 @@ Python automaticamente quando o modelo decide usa-la.
 
 from datetime import datetime, timedelta
 
-from backend.brain import busca_semantica, google_agenda, memoria, obsidian_tool
+from backend.brain import busca_semantica, google_agenda, memoria, obsidian_tool, pedacos
 
 
 def ler_nota(caminho_relativo: str) -> str:
-    """Le o conteudo de uma nota Markdown existente no Vault do Obsidian.
+    """Le o conteudo inteiro de uma nota Markdown existente no Vault do Obsidian.
+
+    Para responder perguntas sobre uma nota grande, prefira ler_secao_da_nota.
+    Antes de editar uma nota, leia ela inteira com esta ferramenta.
 
     Args:
         caminho_relativo: caminho da nota a partir da raiz do Vault, ex: "Projetos/IA/IA.md".
     """
     return obsidian_tool.read_note(caminho_relativo)
+
+
+def ler_secao_da_nota(caminho_relativo: str, secao: str) -> str:
+    """Le so uma secao de uma nota (com as subsecoes), em vez da nota inteira.
+
+    Args:
+        caminho_relativo: caminho da nota a partir da raiz do Vault, ex: "Projetos/IA/IA.md".
+        secao: titulo da secao, ou o campo "secao" devolvido por buscar_notas_por_significado.
+    """
+    conteudo = obsidian_tool.read_note(caminho_relativo)
+    texto = pedacos.ler_secao(conteudo, secao)
+    if texto is None:
+        return "Secao nao encontrada. Titulos da nota:\n" + "\n".join(pedacos.listar_titulos(conteudo))
+    return texto
 
 
 def listar_notas(subpasta: str = "") -> list[str]:
@@ -61,10 +78,10 @@ def buscar_notas_por_nome(termo: str) -> list[str]:
 
 
 def buscar_notas_por_conteudo(termo: str) -> list[dict]:
-    """Busca notas do Vault cujo conteudo contem o termo, retornando caminho, linha e trecho.
+    """Busca notas do Vault cujo conteudo contem exatamente o termo, retornando caminho, linha e trecho.
 
-    Use esta ferramenta quando o usuario descrever o assunto de uma nota mas
-    o termo nao aparecer no nome/caminho do arquivo.
+    Use esta ferramenta para um termo exato (nome, codigo, sigla). Para
+    perguntas e assuntos, use buscar_notas_por_significado.
 
     Args:
         termo: palavra ou trecho a procurar no conteudo das notas.
@@ -73,11 +90,10 @@ def buscar_notas_por_conteudo(termo: str) -> list[dict]:
 
 
 def buscar_notas_por_significado(consulta: str) -> list[dict]:
-    """Busca as notas do Vault mais relevantes por significado (RAG), nao so por palavra exata.
+    """Busca nas notas do Vault por palavra e por significado, retornando caminho, secao e trecho.
 
-    Use esta ferramenta quando buscar_notas_por_nome e buscar_notas_por_conteudo
-    nao encontrarem nada, ou quando o usuario descrever um assunto/ideia em vez
-    de citar uma palavra especifica que deveria estar na nota.
+    Use esta ferramenta primeiro para qualquer pergunta sobre o que esta nas
+    notas. Responda pelos trechos; se faltar contexto, use ler_secao_da_nota.
 
     Args:
         consulta: pergunta ou descricao do assunto a procurar no Vault.
@@ -95,16 +111,22 @@ def listar_eventos_agenda(dias: int = 1) -> list[dict]:
     return google_agenda.listar_eventos(agora, agora + timedelta(days=dias))
 
 
+def _ler_data_hora(texto: str) -> datetime:
+    """Sem fuso no texto, vale o horario de Brasilia (o servidor roda em UTC)."""
+    data_hora = datetime.fromisoformat(texto)
+    return data_hora if data_hora.tzinfo else data_hora.replace(tzinfo=memoria.FUSO_BRASILIA)
+
+
 def criar_evento_agenda(titulo: str, inicio: str, fim: str, descricao: str = "") -> dict:
     """Cria um evento no Google Agenda.
 
     Args:
         titulo: titulo do evento.
-        inicio: data/hora de inicio em ISO 8601, ex: "2026-08-10T14:00:00-03:00".
+        inicio: data/hora de inicio em ISO 8601, no horario de Brasilia, ex: "2026-08-10T14:00:00-03:00".
         fim: data/hora de fim em ISO 8601, ex: "2026-08-10T15:00:00-03:00".
         descricao: descricao opcional do evento.
     """
-    return google_agenda.criar_evento(titulo, datetime.fromisoformat(inicio), datetime.fromisoformat(fim), descricao)
+    return google_agenda.criar_evento(titulo, _ler_data_hora(inicio), _ler_data_hora(fim), descricao)
 
 
 def remover_evento_agenda(evento_id: str) -> str:
@@ -133,6 +155,7 @@ def registrar_memoria(tipo: str, texto: str) -> str:
 
 FERRAMENTAS = [
     ler_nota,
+    ler_secao_da_nota,
     listar_notas,
     listar_pasta,
     criar_ou_editar_nota,

@@ -26,11 +26,23 @@ VAULT_PASTAS_BLOQUEADAS = [
 # para armazenamento persistente e um passo futuro se isso for um problema.
 HISTORICO_DB_PATH = os.getenv("HISTORICO_DB_PATH", "kora_historico.db")
 
-# Arquivo SQLite com o indice de embeddings das notas do Vault (busca
-# semantica). Mesma limitacao de disco nao persistente em producao: e
-# reconstruido automaticamente (so as notas novas/alteradas sao reprocessadas,
-# por hash de conteudo) na primeira busca apos um cold start.
+# Arquivo SQLite com o indice da busca nas notas. Em producao o disco nao e
+# persistente: os pedacos das notas sao refeitos na hora e os vetores voltam
+# do INDICE_BRANCH.
 INDICE_SEMANTICO_DB_PATH = os.getenv("INDICE_SEMANTICO_DB_PATH", "kora_indice_semantico.db")
+
+# Branch do repositorio do Vault onde os vetores da busca ficam guardados. E
+# sobrescrito a cada envio, entao nunca pode ser o das notas. Vazio desliga.
+INDICE_BRANCH = os.getenv("INDICE_BRANCH", "kora-indice").strip()
+
+# Notas fora da busca por conteudo/significado, por padrao de caminho (ex:
+# "Vagas/*"), separados por virgula. Diferente das pastas bloqueadas, a KORA
+# ainda pode ler e escrever nelas.
+INDICE_EXCLUIR = [
+    padrao.strip()
+    for padrao in os.getenv("INDICE_EXCLUIR", "Diario/Briefing-*,Templates/*").split(",")
+    if padrao.strip()
+]
 
 # Credenciais OAuth do Google Agenda (Etapa 19). GOOGLE_CLIENT_ID/SECRET vem
 # da credencial "Desktop app" criada no Google Cloud Console; GOOGLE_REFRESH_TOKEN

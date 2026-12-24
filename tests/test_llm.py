@@ -1,4 +1,5 @@
 import asyncio
+from datetime import UTC
 
 import pytest
 from google.genai import errors
@@ -287,6 +288,19 @@ def test_perguntar_stream_inclui_historico_antes_da_pergunta(monkeypatch):
     ]
 
 
+def test_instrucao_padrao_informa_data_dia_da_semana_e_fuso(monkeypatch):
+    class DatetimeFixo(llm.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            # 01h UTC do dia 24 ainda e dia 23 a noite em Brasilia.
+            return cls(2026, 12, 24, 1, 5, tzinfo=UTC).astimezone(tz)
+
+    monkeypatch.setattr(llm, "datetime", DatetimeFixo)
+
+    instrucao = llm._resolver_instrucao(llm.INSTRUCAO_SISTEMA_PADRAO, pode_registrar=True)
+    assert "Agora: quarta-feira, 2026-12-23 22:05 (horario de Brasilia" in instrucao
+
+
 def test_eh_erro_de_cota():
     assert llm._eh_erro_de_cota(erro_cota()) is True
     assert llm._eh_erro_de_cota(erro_nao_cota()) is False
@@ -354,6 +368,7 @@ def test_perguntar_fallback_sem_api_key_configurada(monkeypatch):
 
 def test_perguntar_stream_cai_para_fallback_quando_cota_do_gemini_esgota(monkeypatch):
     monkeypatch.setattr(llm, "_get_client", lambda: FakeStreamClientComErro(erro_cota()))
+    monkeypatch.setattr(llm, "_data_e_hora", lambda: "Agora: teste")
     fake_fallback = FakeAsyncOpenAIClient(["Ola", " fallback"])
     monkeypatch.setattr(llm, "_get_client_fallback_async", lambda: fake_fallback)
 
@@ -370,7 +385,7 @@ def test_perguntar_stream_cai_para_fallback_quando_cota_do_gemini_esgota(monkeyp
     assert chamada["messages"] == [
         {
             "role": "system",
-            "content": f"{llm.INSTRUCAO_SISTEMA_PADRAO}\n\n{llm.memoria.INSTRUCAO_SEM_REGISTRO}",
+            "content": f"{llm.INSTRUCAO_SISTEMA_PADRAO}\n\nAgora: teste\n\n{llm.memoria.INSTRUCAO_SEM_REGISTRO}",
         },
         {"role": "user", "content": "oi"},
     ]
