@@ -14,13 +14,32 @@ const statusConexao = document.getElementById("status-conexao");
 const canvasOrbe = document.getElementById("orbe");
 const orbe = new OrbeVisualizer(canvasOrbe);
 
+// O navegador pode bloquear o armazenamento, ou ele pode estar cheio: a tela segue sem ele.
+function lerGuardado(area, chave) {
+    try {
+        return window[area].getItem(chave);
+    } catch (erro) {
+        console.warn("Armazenamento indisponivel:", erro);
+        return null;
+    }
+}
+
+function guardar(area, chave, valor) {
+    try {
+        if (valor === null) window[area].removeItem(chave);
+        else window[area].setItem(chave, valor);
+    } catch (erro) {
+        console.warn("Armazenamento indisponivel:", erro);
+    }
+}
+
 // Token de acesso: pedido uma vez e guardado no navegador. Se o servidor nao
 // exigir token (KORA_ACCESS_TOKEN nao configurado), o valor vazio e ignorado.
 function obterTokenDeAcesso() {
-    let token = window.localStorage.getItem("kora_token");
+    let token = lerGuardado("localStorage", "kora_token");
     if (token === null) {
         token = window.prompt("Token de acesso do KORA (deixe em branco se nao houver):") || "";
-        window.localStorage.setItem("kora_token", token);
+        guardar("localStorage", "kora_token", token);
     }
     return token;
 }
@@ -28,6 +47,9 @@ function obterTokenDeAcesso() {
 const tokenDeAcesso = obterTokenDeAcesso();
 
 const CHAVE_RASCUNHO = "kora_rascunho";
+const CHAVE_PENDENTE = "kora_pendente";
+// Depois disso a mensagem nao vai sozinha: "marca dentista amanha" muda de sentido no dia seguinte.
+const VALIDADE_PENDENTE_MS = 10 * 60 * 1000;
 const ESPERA_MAXIMA_MS = 15000;
 const PRAZO_PONG_MS = 5000;
 const INTERVALO_PING_MS = 20000;
@@ -40,8 +62,10 @@ let idDoServidor = null;
 let temporizadorReconexao = null;
 let temporizadorPong = null;
 
-// Mensagem ainda sem resposta: {id, mensagem, voz, servidor}. `servidor` e o
-// processo que a recebeu (null enquanto nao foi enviada).
+// Mensagem ainda sem resposta: {id, mensagem, voz, servidor, criadaEm, confirmacao}.
+// `servidor` e o processo que a recebeu (null enquanto nao foi enviada);
+// `confirmacao` e o botao tocado em um pedido, se for o caso. Fica tambem no
+// localStorage, para sobreviver ao app fechado.
 let pendente = null;
 
 // Conversa por voz: a ultima mensagem foi falada, entao o microfone reabre
@@ -272,8 +296,46 @@ function adicionarResposta(dados) {
         bolha.appendChild(lista);
     }
 
+    if (dados.confirmacao) bolha.appendChild(montarPedido(dados.confirmacao));
+
     // Mostra o comeco da resposta; ir direto ao fim esconderia as longas.
     chat.scrollTop = bolha.offsetTop - chat.offsetTop - 12;
+}
+
+// Pedido de confirmacao: mostra os dados guardados no servidor, que sao os que
+// ele vai executar. Podem ter texto de outras pessoas, entao so textContent.
+function montarPedido(pedido) {
+    const quadro = document.createElement("section");
+    quadro.className = "pedido";
+    quadro.setAttribute("aria-label", "Pedido de confirmação");
+
+    pedido.acoes.forEach((acao) => {
+        const titulo = document.createElement("h3");
+        titulo.textContent = acao.titulo;
+        const detalhes = document.createElement("dl");
+        acao.detalhes.forEach(({ rotulo, valor }) => {
+            const termo = document.createElement("dt");
+            termo.textContent = rotulo;
+            const descricao = document.createElement("dd");
+            descricao.dir = "auto";
+            descricao.textContent = valor;
+            detalhes.append(termo, descricao);
+        });
+        quadro.append(titulo, detalhes);
+    });
+
+    const botoes = document.createElement("div");
+    botoes.className = "pedido-botoes";
+    [["Pode fazer", true], ["Não", false]].forEach(([texto, aceita]) => {
+        const botao = document.createElement("button");
+        botao.type = "button";
+        botao.className = "hud-botao";
+        botao.textContent = texto;
+        botao.addEventListener("click", () => enviarMensagem(texto, { id: pedido.id, aceita }));
+        botoes.appendChild(botao);
+    });
+    quadro.appendChild(botoes);
+    return quadro;
 }
 
 // Da para escrever a qualquer momento, inclusive sem conexao; so o envio
@@ -291,28 +353,80 @@ function mostrarStatus(texto) {
     statusConexao.hidden = !texto;
 }
 
+function guardarPendente() {
+    guardar("localStorage", CHAVE_PENDENTE, pendente && JSON.stringify(pendente));
+}
+
 function concluirPendente() {
     pendente = null;
+    guardarPendente();
     atualizarEntrada();
     atualizarOrbe();
 }
 
+// Desiste de enviar e devolve o texto ao campo, para a pessoa decidir.
+function devolverPendente(aviso) {
+    const { mensagem, confirmacao } = pendente;
+    concluirPendente();
+    // Um "Pode fazer" solto no campo nao teria mais a que responder.
+    if (!confirmacao && !campoMensagem.value) {
+        campoMensagem.value = mensagem;
+        guardarRascunho();
+    }
+    adicionarMensagem(aviso, "sistema");
+}
+
+function devolverSeVenceu() {
+    const idade = Date.now() - pendente.criadaEm;
+    if (idade >= 0 && idade <= VALIDADE_PENDENTE_MS) return false;
+    let aviso = "Esta mensagem não chegou a ser enviada e já faz um tempo. Se ainda valer, envie de novo.";
+    if (pendente.servidor) {
+        aviso =
+            "Não recebi a resposta desta mensagem a tempo. Confira se a KORA já fez o que você pediu antes de enviar de novo.";
+    } else if (pendente.confirmacao) {
+        aviso = "Sua resposta a este pedido não chegou a ser enviada, e ele já venceu. Se ainda quiser, peça de novo.";
+    }
+    devolverPendente(aviso);
+    return true;
+}
+
+function restaurarPendente() {
+    let guardada = null;
+    try {
+        guardada = JSON.parse(lerGuardado("localStorage", CHAVE_PENDENTE));
+    } catch (erro) {
+        console.warn("Mensagem guardada ilegivel:", erro);
+    }
+    const valida =
+        guardada &&
+        typeof guardada.id === "string" &&
+        typeof guardada.mensagem === "string" &&
+        guardada.mensagem !== "" &&
+        Number.isFinite(guardada.criadaEm);
+    if (!valida) {
+        guardar("localStorage", CHAVE_PENDENTE, null);
+        return;
+    }
+    // A pagina abre no modo silencioso.
+    pendente = { ...guardada, voz: vozAtiva };
+    adicionarMensagem(pendente.mensagem, "usuario");
+    devolverSeVenceu();
+}
+
 function enviarPendente() {
-    if (!pendente || !conectado) return;
+    if (!pendente || !conectado || devolverSeVenceu()) return;
     if (pendente.servidor && pendente.servidor !== idDoServidor) {
         // O servidor reiniciou e esqueceu o que ja fez: reenviar poderia
         // repetir a acao (ex: criar o evento duas vezes).
-        const { mensagem } = pendente;
-        concluirPendente();
-        if (!campoMensagem.value) campoMensagem.value = mensagem;
-        adicionarMensagem(
-            "A KORA reiniciou antes de responder. Confira se ela já fez o que você pediu antes de enviar de novo.",
-            "sistema"
+        devolverPendente(
+            "A KORA reiniciou antes de responder. Confira se ela já fez o que você pediu antes de enviar de novo."
         );
         return;
     }
     pendente.servidor = idDoServidor;
-    socket.send(JSON.stringify({ id: pendente.id, mensagem: pendente.mensagem, voz: pendente.voz }));
+    guardarPendente();
+    const { id, mensagem, voz, confirmacao } = pendente;
+    socket.send(JSON.stringify({ id, mensagem, voz, confirmacao }));
 }
 
 function conectar() {
@@ -342,10 +456,13 @@ function conectar() {
         conectado = false;
         if (evento.code === 1008) {
             tokenRecusado = true;
-            window.localStorage.removeItem("kora_token");
+            guardar("localStorage", "kora_token", null);
             mostrarStatus("");
             adicionarMensagem("Token de acesso inválido. Recarregue a página para tentar de novo.", "sistema");
-            concluirPendente();
+            // Continua no localStorage: vai com o token certo, depois de recarregar.
+            pendente = null;
+            atualizarEntrada();
+            atualizarOrbe();
             return;
         }
         mostrarStatus(idDoServidor ? "Reconectando…" : "Acordando a KORA…");
@@ -420,12 +537,15 @@ function novoId() {
     return crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
 
-function enviarMensagem(mensagem) {
+function enviarMensagem(mensagem, confirmacao = null) {
     if (!mensagem || pendente || tokenRecusado) return false;
     pararFala();
     conversaPorVoz = mensagemFalada;
     adicionarMensagem(mensagem, "usuario");
-    pendente = { id: novoId(), mensagem, voz: vozAtiva, servidor: null };
+    // Qualquer mensagem responde ou descarta o pedido anterior.
+    chat.querySelectorAll(".pedido button").forEach((botao) => (botao.disabled = true));
+    pendente = { id: novoId(), mensagem, voz: vozAtiva, servidor: null, criadaEm: Date.now(), confirmacao };
+    guardarPendente();
     atualizarEntrada();
     atualizarOrbe();
     enviarPendente();
@@ -433,7 +553,7 @@ function enviarMensagem(mensagem) {
 }
 
 function guardarRascunho() {
-    window.sessionStorage.setItem(CHAVE_RASCUNHO, campoMensagem.value);
+    guardar("sessionStorage", CHAVE_RASCUNHO, campoMensagem.value);
 }
 
 campoMensagem.addEventListener("input", guardarRascunho);
@@ -451,7 +571,8 @@ chat.addEventListener("click", (evento) => {
     if (sugestao) enviarMensagem(sugestao.dataset.mensagem);
 });
 
-campoMensagem.value = window.sessionStorage.getItem(CHAVE_RASCUNHO) || "";
+campoMensagem.value = lerGuardado("sessionStorage", CHAVE_RASCUNHO) || "";
+restaurarPendente();
 atualizarEntrada();
 atualizarOrbe();
 conectar();

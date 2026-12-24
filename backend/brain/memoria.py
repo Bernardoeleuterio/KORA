@@ -132,8 +132,8 @@ def _acrescentar_na_secao(conteudo: str, secao: str, linha: str) -> str:
     return "\n".join([*linhas[: ultima + 1], *novas, *depois]) + "\n"
 
 
-def registrar(tipo: str, texto: str, vault_path: str | None = None) -> str:
-    """Acrescenta um registro datado na nota de memoria certa e sincroniza via Git.
+def validar(tipo: str, texto: str) -> str:
+    """Devolve o texto pronto para registrar.
 
     Levanta ValueError se o tipo for desconhecido ou o texto for vazio, longo
     demais ou parecer conter uma senha/chave.
@@ -147,7 +147,12 @@ def registrar(tipo: str, texto: str, vault_path: str | None = None) -> str:
         raise ValueError(f"Texto longo demais: resuma em ate {LIMITE_CARACTERES_POR_REGISTRO} caracteres")
     if _parece_segredo(texto):
         raise ValueError("O texto parece conter uma senha, token ou chave; isso nunca vai para o Vault")
+    return texto
 
+
+def registrar(tipo: str, texto: str, vault_path: str | None = None) -> str:
+    """Acrescenta um registro datado na nota de memoria certa e sincroniza via Git; recusa o que `validar` recusar."""
+    texto = validar(tipo, texto)
     caminho, secao = DESTINOS[tipo]
     linha = f"- {datetime.now(FUSO_BRASILIA).date().isoformat()}: {texto}"
     obsidian_tool.transform_note(

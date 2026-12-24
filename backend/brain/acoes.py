@@ -3,6 +3,7 @@
 from urllib.parse import quote
 
 from backend import config
+from backend.brain import confirmacao
 
 MAX_NOTAS_POR_BUSCA = 5
 
@@ -15,7 +16,10 @@ def _acao(icone: str, texto: str, nota: str | None = None) -> dict:
     return acao
 
 
-def _descrever(nome: str, args: dict, resultado: object) -> list[dict]:
+def descrever(nome: str, args: dict, resultado: object) -> list[dict]:
+    if isinstance(resultado, dict) and resultado.get("situacao") == confirmacao.AGUARDANDO:
+        # Nada foi feito: o pedido aparece a parte, com os botoes.
+        return []
     caminho = str(args.get("caminho_relativo", ""))
     nome_da_nota = caminho.removesuffix(".md")
     if nome == "ler_nota":
@@ -64,7 +68,7 @@ def listar(resposta) -> list[dict]:
                 retorno = parte.function_response.response or {}
                 if "error" in retorno:
                     continue
-                for acao in _descrever(nome, chamada.args or {}, retorno.get("result")):
+                for acao in descrever(nome, chamada.args or {}, retorno.get("result")):
                     if acao not in acoes:
                         acoes.append(acao)
     return acoes

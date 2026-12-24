@@ -14,7 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from backend import config
-from backend.brain import acoes, briefing, busca_semantica, historico, llm, tools
+from backend.brain import acoes, briefing, busca_semantica, confirmacao, historico, llm, tools
 from backend.voice import tts
 
 logger = logging.getLogger("kora.servidor")
@@ -60,18 +60,41 @@ class Resposta(BaseModel):
     texto: str
     acoes: list[dict] = []
     aviso: str | None = None
+    # Pedido que espera o "sim" do usuario (ver confirmacao.py).
+    confirmacao: dict | None = None
 
 
-def _responder(mensagem: str) -> Resposta:
-    """Pergunta ao Gemini com as ferramentas e o historico recente, e salva os dois turnos."""
+def _perguntar_ao_gemini(mensagem: str, desconfiar: bool) -> Resposta:
+    """Pergunta ao Gemini com as ferramentas e o historico recente."""
     turnos_anteriores = historico.carregar_recentes()
-    resposta = llm.perguntar(mensagem, tools=tools.FERRAMENTAS, historico=turnos_anteriores)
-    # O Gemini pode terminar sem texto depois de usar ferramentas.
-    texto = resposta.text or RESPOSTA_VAZIA
-    historico.salvar_turno("usuario", mensagem)
-    historico.salvar_turno("kora", texto)
+    with confirmacao.novo_turno(desconfiar) as turno:
+        resposta = llm.perguntar(mensagem, tools=tools.FERRAMENTAS, historico=turnos_anteriores)
+    pedido = confirmacao.concluir_turno(turno)
+    texto = pedido.perguntar_depois_de(resposta.text) if pedido else resposta.text
     aviso = AVISO_SEM_FERRAMENTAS if getattr(resposta, "sem_ferramentas", False) else None
-    return Resposta(texto=texto, acoes=acoes.listar(resposta), aviso=aviso)
+    return Resposta(
+        # O Gemini pode terminar sem texto depois de usar ferramentas.
+        texto=texto or RESPOSTA_VAZIA,
+        acoes=acoes.listar(resposta),
+        aviso=aviso,
+        confirmacao=pedido.para_tela() if pedido else None,
+    )
+
+
+def _responder(mensagem: str, escolha: dict | None = None) -> Resposta:
+    """Responde a mensagem e salva os dois turnos. `escolha` e o botao de um pedido de confirmacao."""
+    decisao = confirmacao.decidir(mensagem, escolha)
+    if decisao.texto is None:
+        resposta = _perguntar_ao_gemini(mensagem, decisao.desconfiar)
+    else:
+        resposta = Resposta(
+            texto=decisao.texto,
+            acoes=[acao for feita in decisao.feitas for acao in acoes.descrever(*feita)],
+            confirmacao=decisao.pedido.para_tela() if decisao.pedido else None,
+        )
+    historico.salvar_turno("usuario", mensagem)
+    historico.salvar_turno("kora", resposta.texto)
+    return resposta
 
 
 # Respostas recentes por id da mensagem. Se a conexao cair, a tela reenvia a
@@ -84,10 +107,10 @@ ID_SERVIDOR = uuid.uuid4().hex
 _respostas: OrderedDict[str, asyncio.Task[Resposta]] = OrderedDict()
 
 
-def _responder_uma_vez(id_mensagem: str, mensagem: str) -> asyncio.Task[Resposta]:
+def _responder_uma_vez(id_mensagem: str, mensagem: str, escolha: dict | None = None) -> asyncio.Task[Resposta]:
     if id_mensagem not in _respostas:
         # Em outra thread: a chamada e bloqueante e pararia o servidor inteiro.
-        _respostas[id_mensagem] = asyncio.create_task(run_in_threadpool(_responder, mensagem))
+        _respostas[id_mensagem] = asyncio.create_task(run_in_threadpool(_responder, mensagem, escolha))
         while len(_respostas) > MAX_RESPOSTAS_GUARDADAS:
             _respostas.popitem(last=False)
     return _respostas[id_mensagem]
@@ -110,7 +133,9 @@ async def _atender(websocket: WebSocket, dados: dict) -> None:
     try:
         try:
             # shield: fechar esta conexao nao pode cancelar a resposta que a proxima vai buscar.
-            resposta = await asyncio.shield(_responder_uma_vez(id_mensagem, dados.get("mensagem", "")))
+            resposta = await asyncio.shield(
+                _responder_uma_vez(id_mensagem, dados.get("mensagem", ""), dados.get("confirmacao"))
+            )
             await websocket.send_json({"tipo": "resposta", "id": id_mensagem, **resposta.model_dump()})
             if dados.get("voz"):
                 await _enviar_fala(websocket, resposta.texto)

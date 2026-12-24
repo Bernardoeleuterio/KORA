@@ -7,7 +7,7 @@ class FakeResposta:
 
 
 def _sem_eventos(*args, **kwargs):
-    return []
+    return [], False
 
 
 def test_gerar_briefing_le_notas_recentes_e_gera_texto(monkeypatch):
@@ -115,7 +115,7 @@ def test_gerar_briefing_inclui_eventos_da_agenda(monkeypatch):
     monkeypatch.setattr(
         briefing.google_agenda,
         "listar_eventos",
-        lambda: [{"titulo": "Reuniao com o time", "inicio": "2026-08-05T10:00:00-03:00", "fim": "2026-08-05T11:00:00-03:00"}],
+        lambda: ([{"titulo": "Reuniao com o time", "inicio": "2026-08-05T10:00:00-03:00", "fim": "2026-08-05T11:00:00-03:00"}], True),
     )
     monkeypatch.setattr(briefing.obsidian_tool, "list_notes", lambda pasta, vault_path=None: [])
     monkeypatch.setattr(briefing.obsidian_tool, "write_note", lambda *a, **k: None)
@@ -130,6 +130,7 @@ def test_gerar_briefing_inclui_eventos_da_agenda(monkeypatch):
     briefing.gerar_briefing()
 
     assert "Reuniao com o time" in chamadas[0]
+    assert "ha mais compromissos" in chamadas[0]
 
 
 def test_gerar_briefing_com_agenda_nao_configurada(monkeypatch):

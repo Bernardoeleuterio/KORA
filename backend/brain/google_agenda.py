@@ -17,6 +17,7 @@ from googleapiclient.discovery import build
 from backend import config
 
 ESCOPOS = ["https://www.googleapis.com/auth/calendar"]
+MAX_EVENTOS = 100
 
 
 class GoogleAgendaError(Exception):
@@ -43,6 +44,16 @@ def _servico():
     return build("calendar", "v3", credentials=_credenciais(), cache_discovery=False)
 
 
+def _de_terceiros(item: dict) -> bool:
+    """Diz se outra pessoa pode ter escrito o titulo ou a descricao. Na duvida (campo ausente), sim.
+
+    A API omite `self` quando ele e falso. Evento do Gmail vem do texto de um
+    email, e com guestsCanModify qualquer convidado pode editar o evento.
+    """
+    meu = all((item.get(papel) or {}).get("self") is True for papel in ("creator", "organizer"))
+    return not meu or item.get("eventType") == "fromGmail" or bool(item.get("guestsCanModify"))
+
+
 def _formatar_evento(item: dict) -> dict:
     return {
         "id": item["id"],
@@ -50,29 +61,45 @@ def _formatar_evento(item: dict) -> dict:
         "inicio": item["start"].get("dateTime", item["start"].get("date")),
         "fim": item["end"].get("dateTime", item["end"].get("date")),
         "descricao": item.get("description", ""),
+        "de_terceiros": _de_terceiros(item),
     }
 
 
-def listar_eventos(data_inicio: datetime | None = None, data_fim: datetime | None = None, max_resultados: int = 10) -> list[dict]:
-    """Lista eventos do calendario primario entre data_inicio e data_fim (padrao: proximas 24h)."""
+def listar_eventos(
+    data_inicio: datetime | None = None, data_fim: datetime | None = None, max_eventos: int = MAX_EVENTOS
+) -> tuple[list[dict], bool]:
+    """Lista eventos do calendario primario entre data_inicio e data_fim (padrao: proximas 24h).
+
+    O segundo valor diz se ainda ha eventos alem de `max_eventos`.
+    """
     inicio = data_inicio or datetime.now().astimezone()
     fim = data_fim or (inicio + timedelta(days=1))
 
-    resposta = (
-        _servico()
-        .events()
-        .list(
-            calendarId="primary",
-            timeMin=inicio.isoformat(),
-            timeMax=fim.isoformat(),
-            maxResults=max_resultados,
-            singleEvents=True,
-            orderBy="startTime",
+    servico = _servico()
+    itens: list[dict] = []
+    proxima_pagina = None
+    while True:
+        resposta = (
+            servico.events()
+            .list(
+                calendarId="primary",
+                timeMin=inicio.isoformat(),
+                timeMax=fim.isoformat(),
+                maxResults=max_eventos,
+                singleEvents=True,
+                orderBy="startTime",
+                pageToken=proxima_pagina,
+            )
+            .execute()
         )
-        .execute()
-    )
+        itens += resposta.get("items", [])
+        # Uma pagina pode vir incompleta ou vazia mesmo havendo mais: so o token diz que acabou.
+        proxima_pagina = resposta.get("nextPageToken")
+        if not proxima_pagina or len(itens) >= max_eventos:
+            break
 
-    return [_formatar_evento(item) for item in resposta.get("items", [])]
+    ha_mais = bool(proxima_pagina) or len(itens) > max_eventos
+    return [_formatar_evento(item) for item in itens[:max_eventos]], ha_mais
 
 
 def criar_evento(titulo: str, inicio: datetime, fim: datetime, descricao: str = "") -> dict:
