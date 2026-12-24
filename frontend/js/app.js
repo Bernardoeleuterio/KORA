@@ -12,6 +12,7 @@ const botaoMicrofone = document.getElementById("botao-microfone");
 const botaoVoz = document.getElementById("botao-voz");
 const statusConexao = document.getElementById("status-conexao");
 const canvasOrbe = document.getElementById("orbe");
+const legenda = document.getElementById("legenda");
 const orbe = new OrbeVisualizer(canvasOrbe);
 
 // O navegador pode bloquear o armazenamento, ou ele pode estar cheio: a tela segue sem ele.
@@ -45,6 +46,7 @@ function obterTokenDeAcesso() {
 }
 
 const tokenDeAcesso = obterTokenDeAcesso();
+const painel = new Painel(orbe, tokenDeAcesso);
 
 const CHAVE_RASCUNHO = "kora_rascunho";
 const CHAVE_PENDENTE = "kora_pendente";
@@ -81,8 +83,8 @@ let mensagemFalada = false;
 let vozAtiva = false;
 
 function atualizarBotaoVoz() {
-    botaoVoz.textContent = vozAtiva ? "🔊" : "🔇";
     botaoVoz.classList.toggle("hud-botao-voz-ativa", vozAtiva);
+    botaoVoz.setAttribute("aria-pressed", String(vozAtiva));
     botaoVoz.title = vozAtiva
         ? "Voz ativada (clique para silenciar)"
         : "Modo silencioso (clique para ativar a voz)";
@@ -97,9 +99,10 @@ botaoVoz.addEventListener("click", () => {
 
 atualizarBotaoVoz();
 
-// Fala da KORA, que chega frase por frase: {id, fila, tocando, comecou, completa}.
-// `fila` guarda os audios (base64) ainda nao tocados. Fica null quando nao ha
-// fala; pedaco que chega depois disso, ou de outra mensagem, e descartado.
+// Fala da KORA, que chega frase por frase: {id, fila, frase, tocando, comecou, completa}.
+// `fila` guarda as frases ainda nao tocadas ({audio em base64, texto}) e `frase` e o
+// texto da que esta tocando. Fica null quando nao ha fala; pedaco que chega depois
+// disso, ou de outra mensagem, e descartado.
 let fala = null;
 
 // Sempre o mesmo elemento: o Safari bloqueia play() fora de um toque, menos em
@@ -116,11 +119,20 @@ function liberarAudio() {
 
 function atualizarOrbe() {
     const falando = fala !== null && fala.comecou;
-    orbe.setEstado(falando ? "falando" : escutando ? "ouvindo" : pendente ? "pensando" : "ocioso");
-    canvasOrbe.classList.toggle("hud-orbe-falando", falando);
+    const estado = falando ? "falando" : escutando ? "ouvindo" : pendente ? "pensando" : "ocioso";
+    const podeFalar = reconhecimentoDeVoz !== null && !microfoneBloqueadoPermanentemente && !tokenRecusado;
+    const acao = { falando: "Interromper a fala", ouvindo: "Parar de ouvir", pensando: "KORA pensando" }[estado];
+    orbe.setEstado(estado);
+    // As cores, os textos e os icones da pagina seguem este atributo.
+    document.documentElement.dataset.estado = estado;
+    canvasOrbe.setAttribute("aria-label", acao || (podeFalar ? "Falar com a KORA" : "KORA"));
     canvasOrbe.title = falando ? "Toque para interromper a fala" : "";
-    canvasOrbe.setAttribute("aria-label", falando ? "Interromper a fala" : "KORA");
-    canvasOrbe.tabIndex = falando ? 0 : -1;
+    legenda.textContent = {
+        falando: fala && fala.frase,
+        ouvindo: "Pode falar",
+        pensando: conectado ? "Só um instante" : "Assim que eu acordar, respondo",
+        ocioso: podeFalar ? "Toque no centro ou no microfone para falar" : "Escreva aqui embaixo para conversar",
+    }[estado];
 }
 
 function calar(id) {
@@ -138,9 +150,9 @@ function pararFala() {
     atualizarOrbe();
 }
 
-function receberFala({ id, audio: pedaco, fim }) {
+function receberFala({ id, audio: pedaco, texto, fim }) {
     if (!fala || id !== fala.id) return;
-    if (pedaco) fala.fila.push(pedaco);
+    if (pedaco) fala.fila.push({ audio: pedaco, texto });
     fala.completa = fim;
     if (!fala.tocando) tocarProximaFrase();
 }
@@ -156,10 +168,12 @@ function tocarProximaFrase() {
         return;
     }
     const atual = fala;
-    const bytes = Uint8Array.from(atob(fala.fila.shift()), (letra) => letra.charCodeAt(0));
+    const frase = fala.fila.shift();
+    const bytes = Uint8Array.from(atob(frase.audio), (letra) => letra.charCodeAt(0));
     URL.revokeObjectURL(audio.src);
     audio.src = URL.createObjectURL(new Blob([bytes], { type: "audio/mpeg" }));
     fala.comecou = true;
+    fala.frase = frase.texto;
     audio.play().catch((erro) => {
         // pause() durante o inicio tambem rejeita; so interessa se ainda e a fala atual.
         if (fala !== atual) return;
@@ -183,11 +197,17 @@ audio.addEventListener("error", () => {
     pararFala();
 });
 
-canvasOrbe.addEventListener("click", pararFala);
+// O nucleo faz o que da para fazer agora: interromper a fala, parar de ouvir ou abrir o microfone.
+function tocarNoNucleo() {
+    if (fala && fala.comecou) pararFala();
+    else alternarMicrofone();
+}
+
+canvasOrbe.addEventListener("click", tocarNoNucleo);
 canvasOrbe.addEventListener("keydown", (evento) => {
     if (evento.key === "Enter" || evento.key === " ") {
         evento.preventDefault();
-        pararFala();
+        tocarNoNucleo();
     }
 });
 
@@ -208,7 +228,7 @@ if (ClasseReconhecimentoDeVoz) {
 
     reconhecimentoDeVoz.addEventListener("start", () => {
         escutando = true;
-        botaoMicrofone.classList.add("hud-botao-microfone-ativo");
+        botaoMicrofone.setAttribute("aria-label", "Parar de ouvir");
         atualizarOrbe();
     });
 
@@ -222,13 +242,12 @@ if (ClasseReconhecimentoDeVoz) {
 
     reconhecimentoDeVoz.addEventListener("end", () => {
         escutando = false;
-        botaoMicrofone.classList.remove("hud-botao-microfone-ativo");
+        botaoMicrofone.setAttribute("aria-label", "Falar");
         atualizarOrbe();
     });
 
     reconhecimentoDeVoz.addEventListener("error", (evento) => {
         escutando = false;
-        botaoMicrofone.classList.remove("hud-botao-microfone-ativo");
 
         if (evento.error === "not-allowed" || evento.error === "service-not-allowed") {
             // A permissao nao muda sozinha sem uma nova tentativa — desabilita
@@ -255,13 +274,7 @@ if (ClasseReconhecimentoDeVoz) {
         adicionarMensagem(`Erro no reconhecimento de voz: ${evento.error}`, "sistema");
     });
 
-    botaoMicrofone.addEventListener("click", () => {
-        if (escutando) {
-            reconhecimentoDeVoz.stop();
-        } else {
-            abrirMicrofone();
-        }
-    });
+    botaoMicrofone.addEventListener("click", alternarMicrofone);
 
     // Reativa o microfone sozinho se o usuario liberar a permissao depois de
     // um erro "not-allowed", sem precisar recarregar a pagina. Nem todo
@@ -276,13 +289,19 @@ if (ClasseReconhecimentoDeVoz) {
                         microfoneBloqueadoPermanentemente = false;
                         botaoMicrofone.title = "Falar";
                         atualizarEntrada();
+                        atualizarOrbe();
                     }
                 });
             })
             .catch(() => {});
     }
 } else {
-    botaoMicrofone.style.display = "none";
+    botaoMicrofone.hidden = true;
+}
+
+function alternarMicrofone() {
+    if (escutando) reconhecimentoDeVoz.stop();
+    else abrirMicrofone();
 }
 
 function abrirMicrofone() {
@@ -299,6 +318,8 @@ function abrirMicrofone() {
 
 function adicionarMensagem(texto, autor) {
     document.getElementById("boas-vindas")?.remove();
+    // No celular, a conversa toma o lugar do relogio.
+    document.documentElement.classList.add("com-conversa");
     const bolha = document.createElement("div");
     bolha.className = `mensagem mensagem-${autor}`;
     bolha.textContent = texto;
@@ -346,7 +367,7 @@ function adicionarResposta(dados) {
     if (dados.opcoes) bolha.appendChild(montarOpcoes(dados.opcoes));
 
     // Mostra o comeco da resposta; ir direto ao fim esconderia as longas.
-    chat.scrollTop = bolha.offsetTop - chat.offsetTop - 12;
+    chat.scrollTop += bolha.getBoundingClientRect().top - chat.getBoundingClientRect().top - 16;
 }
 
 // Pedido de confirmacao: mostra os dados guardados no servidor, que sao os que
@@ -396,8 +417,8 @@ function atualizarEntrada() {
 }
 
 function mostrarStatus(texto) {
-    statusConexao.textContent = texto;
-    statusConexao.hidden = !texto;
+    statusConexao.textContent = texto || "Conectada";
+    statusConexao.classList.toggle("conectando", Boolean(texto));
 }
 
 function guardarPendente() {
@@ -515,7 +536,7 @@ function conectar() {
         if (evento.code === 1008) {
             tokenRecusado = true;
             guardar("localStorage", "kora_token", null);
-            mostrarStatus("");
+            mostrarStatus("Sem acesso");
             adicionarMensagem("Token de acesso inválido. Recarregue a página para tentar de novo.", "sistema");
             // Continua no localStorage: vai com o token certo, depois de recarregar.
             pendente = null;
@@ -541,7 +562,9 @@ function receber(conteudo) {
         tentativas = 0;
         idDoServidor = dados.servidor;
         mostrarStatus("");
+        painel.atualizar();
         enviarPendente();
+        atualizarOrbe();
     } else if (dados.tipo === "resposta") {
         if (!pendente || dados.id !== pendente.id) return;
         if (pendente.voz && vozAtiva) {
@@ -551,6 +574,9 @@ function receber(conteudo) {
         }
         concluirPendente();
         adicionarResposta(dados);
+        painel.mostrarUso(dados.acoes);
+        // A KORA pode ter mexido na agenda ou nas notas.
+        if (dados.acoes && dados.acoes.length) painel.atualizar();
         orbe.pulso();
     } else if (dados.tipo === "erro") {
         if (pendente && dados.id === pendente.id) concluirPendente();
@@ -589,7 +615,9 @@ function esperarPong() {
 }
 
 document.addEventListener("visibilitychange", () => {
-    if (!document.hidden) verificarConexao();
+    if (document.hidden) return;
+    verificarConexao();
+    painel.atualizarSeVelho();
 });
 window.addEventListener("online", verificarConexao);
 window.addEventListener("pageshow", (evento) => {
@@ -651,9 +679,17 @@ formulario.addEventListener("submit", (evento) => {
     }
 });
 
-chat.addEventListener("click", (evento) => {
-    const sugestao = evento.target.closest("[data-mensagem]");
-    if (sugestao) enviarMensagem(sugestao.dataset.mensagem);
+document.querySelector(".sugestoes").addEventListener("click", (evento) => {
+    const sugestao = evento.target.closest("button");
+    if (!sugestao) return;
+    if (sugestao.dataset.mensagem) {
+        enviarMensagem(sugestao.dataset.mensagem);
+        return;
+    }
+    // So o comeco da pergunta: a pessoa completa.
+    campoMensagem.value = sugestao.dataset.comeco;
+    guardarRascunho();
+    campoMensagem.focus();
 });
 
 campoMensagem.value = lerGuardado("sessionStorage", CHAVE_RASCUNHO) || "";

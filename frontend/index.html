@@ -1,13 +1,14 @@
 <!DOCTYPE html>
-<html lang="pt-BR">
+<html lang="pt-BR" data-estado="ocioso">
 <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
     <title>KORA</title>
+    <meta name="theme-color" content="#100808" />
+    <meta name="color-scheme" content="dark" />
 
     <!-- PWA: permite adicionar o KORA a tela inicial do celular (Etapa 15) -->
     <link rel="manifest" href="manifest.json" />
-    <meta name="theme-color" content="#050810" />
     <link rel="icon" href="icons/icon-192.png" />
     <link rel="apple-touch-icon" href="icons/icon-192.png" />
     <meta name="mobile-web-app-capable" content="yes" />
@@ -15,69 +16,103 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="KORA" />
 
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Saira:wdth,wght@75..125,200..700&display=swap" />
     <link rel="stylesheet" href="css/styles.css" />
     <link rel="stylesheet" href="css/foto.css" />
     <link rel="stylesheet" href="css/opcoes.css" />
 </head>
 <body>
     <div class="hud">
-        <header class="hud-cabecalho">
-            <button
-                type="button"
-                id="botao-voz"
-                class="hud-botao-voz"
-                title="Modo silencioso (clique para ativar a voz)"
-            >🔇</button>
-            <canvas id="orbe" class="hud-orbe" role="button"></canvas>
-            <h1 class="hud-titulo">KORA</h1>
-            <p id="status-conexao" class="hud-status" role="status" hidden></p>
+        <header class="topo">
+            <h1 class="marca">KORA</h1>
+            <p id="status-conexao" class="conexao conectando" role="status">Conectando…</p>
+            <p class="proximo" id="proximo"></p>
+            <button type="button" id="botao-voz" class="botao-voz" title="Ligar ou desligar a voz">
+                <svg class="icone voz-desligada" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5zM16.5 9.5l5 5M21.5 9.5l-5 5" /></svg>
+                <svg class="icone voz-ligada" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5zM15.5 9a4.2 4.2 0 0 1 0 6M18.3 6.3a8 8 0 0 1 0 11.4" /></svg>
+                <span class="voz-desligada">Voz desligada</span>
+                <span class="voz-ligada">Voz ligada</span>
+            </button>
         </header>
 
-        <main id="chat" class="hud-chat"></main>
+        <aside class="lateral" aria-label="Seu dia e suas notas">
+            <section class="painel" id="painel-hoje">
+                <header><h2>Hoje</h2><span id="hoje-total"></span></header>
+                <ol class="agenda" id="agenda"></ol>
+            </section>
+            <section class="painel painel-palacio" id="painel-palacio">
+                <header><h2>Palácio de memória</h2><span id="palacio-total"></span></header>
+                <svg id="palacio" viewBox="6 0 264 300" role="img" aria-label="Pastas das suas notas"></svg>
+                <p class="palacio-uso" id="palacio-uso"></p>
+            </section>
+            <section class="painel painel-notas">
+                <header><h2>Notas recentes</h2></header>
+                <ul class="notas" id="notas"></ul>
+            </section>
+        </aside>
 
-        <div id="previa-foto" class="previa-foto" hidden>
-            <img id="previa-foto-imagem" alt="Foto que será enviada" />
-            <p id="previa-foto-texto" role="status"></p>
-            <button type="button" id="remover-foto" title="Remover foto" aria-label="Remover foto">✕</button>
-        </div>
-
-        <form id="formulario-chat" class="hud-formulario">
-            <input
-                type="text"
-                id="campo-mensagem"
-                class="hud-campo"
-                placeholder="Digite sua mensagem..."
-                autocomplete="off"
-                disabled
-            />
-            <div class="escolha-foto">
-                <button
-                    type="button"
-                    id="botao-foto"
-                    class="hud-botao hud-botao-foto"
-                    title="Mandar uma foto"
-                    aria-label="Mandar uma foto"
-                >📷</button>
-                <div id="menu-foto" class="menu-foto" hidden>
-                    <button type="button" id="foto-camera">Tirar foto</button>
-                    <button type="button" id="foto-galeria">Escolher da galeria</button>
-                </div>
-                <!-- Sao dois porque, com capture, o Android abre a camera sem oferecer a galeria. -->
-                <input type="file" id="arquivo-camera" accept="image/*" capture="environment" hidden />
-                <input type="file" id="arquivo-galeria" accept="image/*" hidden />
+        <section class="centro">
+            <div class="relogio">
+                <p id="saudacao"></p>
+                <time id="hora"></time>
+                <p id="data"></p>
             </div>
-            <button
-                type="button"
-                id="botao-microfone"
-                class="hud-botao hud-botao-microfone"
-                title="Falar"
-                disabled
-            >🎤</button>
-            <button type="submit" class="hud-botao" disabled>Enviar</button>
-        </form>
-    </div>
+            <div class="palco"><canvas id="orbe" role="button" aria-label="KORA" tabindex="0"></canvas></div>
+            <p class="estado" aria-live="polite">
+                <span data-para="ocioso">Pronta</span>
+                <span data-para="ouvindo">Ouvindo</span>
+                <span data-para="pensando">Pensando</span>
+                <span data-para="falando">Falando</span>
+            </p>
+            <p class="legenda" id="legenda"></p>
+        </section>
 
+        <section class="painel painel-conversa" aria-label="Conversa">
+            <header><h2>Conversa</h2></header>
+            <main id="chat">
+                <p class="vazio" id="boas-vindas">Pergunte alguma coisa. As respostas e as notas que eu usar aparecem aqui.</p>
+            </main>
+        </section>
+
+        <footer class="pe">
+            <div id="previa-foto" class="previa-foto" hidden>
+                <img id="previa-foto-imagem" alt="Foto que será enviada" />
+                <p id="previa-foto-texto" role="status"></p>
+                <button type="button" id="remover-foto" title="Remover foto" aria-label="Remover foto">✕</button>
+            </div>
+            <form id="formulario-chat" class="formulario">
+                <div class="escolha-foto">
+                    <button type="button" id="botao-foto" class="botao" title="Mandar uma foto" aria-label="Mandar uma foto">
+                        <svg class="icone" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3.6l1.6-2.5h5.6L16.4 8H20v11H4zM12 10a3.3 3.3 0 1 1 0 6.6 3.3 3.3 0 0 1 0-6.600z" /></svg>
+                    </button>
+                    <div id="menu-foto" class="menu-foto" hidden>
+                        <button type="button" id="foto-camera">Tirar foto</button>
+                        <button type="button" id="foto-galeria">Escolher da galeria</button>
+                    </div>
+                    <!-- Sao dois porque, com capture, o Android abre a camera sem oferecer a galeria. -->
+                    <input type="file" id="arquivo-camera" accept="image/*" capture="environment" hidden />
+                    <input type="file" id="arquivo-galeria" accept="image/*" hidden />
+                </div>
+                <input type="text" id="campo-mensagem" placeholder="Escreva para a KORA" aria-label="Mensagem para a KORA" autocomplete="off" enterkeyhint="send" />
+                <button type="submit" class="botao" aria-label="Enviar">
+                    <svg class="icone" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V4.500M5.5 11 12 4.5 18.5 11" /></svg>
+                </button>
+                <button type="button" id="botao-microfone" class="botao botao-mic" aria-label="Falar">
+                    <svg class="icone mic-parado" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.500a3 3 0 0 1 3 3V11a3 3 0 0 1-6 0V6.500a3 3 0 0 1 3-3zM5.5 11a6.5 6.5 0 0 0 13 0M12 17.500V21" /></svg>
+                    <svg class="icone mic-ouvindo" viewBox="0 0 24 24" aria-hidden="true"><rect x="7.5" y="7.5" width="9" height="9" rx="1.5" fill="currentColor" /></svg>
+                </button>
+            </form>
+            <div class="sugestoes">
+                <button type="button" data-mensagem="Como está meu dia?">Meu dia</button>
+                <button type="button" data-comeco="O que eu anotei sobre ">Buscar nas notas</button>
+                <button type="button" data-mensagem="Quero criar um evento na agenda.">Criar evento</button>
+                <button type="button" data-mensagem="Quero registrar uma decisão.">Registrar decisão</button>
+            </div>
+        </footer>
+    </div>
     <script src="js/visualizer.js"></script>
+    <script src="js/painel.js"></script>
     <script src="js/vendor/marked.umd.js"></script>
     <script src="js/vendor/purify.min.js"></script>
     <script src="js/formatacao.js"></script>
