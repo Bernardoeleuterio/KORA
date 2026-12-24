@@ -43,6 +43,10 @@ def descrever(nome: str, args: dict, resultado: object) -> list[dict]:
         return [_acao("📅", f"Criou o evento {args.get('titulo', '')}")]
     if nome == "remover_evento_agenda":
         return [_acao("🗑️", "Removeu um evento da agenda")]
+    if nome == "ver_ultimas_mudancas":
+        return [_acao("🕘", "Consultou as últimas mudanças")]
+    if nome in ("desfazer_ultima_mudanca", "desfazer_mudanca") and isinstance(resultado, dict):
+        return [_acao("↩️", resultado["feito"], resultado["nota"])]
     if nome == "registrar_memoria":
         # A ferramenta devolve a recusa como texto, sem erro.
         if str(resultado).startswith("Registrado em "):

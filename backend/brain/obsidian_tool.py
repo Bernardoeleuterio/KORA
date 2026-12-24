@@ -9,6 +9,11 @@ import git
 from backend import config
 
 
+# Todo commit da KORA sai com este autor, tambem quando ela roda no computador do
+# usuario: e assim que desfazer.py separa o que ela gravou do que ele escreveu.
+AUTOR_KORA = git.Actor("KORA", "kora@localhost")
+
+
 class VaultError(Exception):
     """Erro de configuracao ou tentativa de acesso fora do Vault."""
 
@@ -115,7 +120,7 @@ def _git_pull_rebase(root: Path) -> None:
 def _git_commit_and_push(root: Path, target: Path, message: str) -> None:
     repo = git.Repo(root)
     repo.index.add([str(target)])
-    repo.index.commit(message)
+    repo.index.commit(message, author=AUTOR_KORA)
     repo.remotes.origin.push()
 
 

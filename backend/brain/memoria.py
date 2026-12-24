@@ -21,6 +21,9 @@ NOTA_DECISOES = "Memoria/Decisoes.md"
 LIMITE_CARACTERES_POR_NOTA = 4000
 LIMITE_CARACTERES_POR_REGISTRO = 300
 
+# desfazer.py reconhece por aqui os commits de memoria.
+PREFIXO_COMMIT = "docs: kora registra "
+
 # O servidor roda em UTC no Render; sem isso, a data vira o dia seguinte a noite.
 FUSO_BRASILIA = timezone(timedelta(hours=-3))
 
@@ -158,7 +161,7 @@ def registrar(tipo: str, texto: str, vault_path: str | None = None) -> str:
     obsidian_tool.transform_note(
         caminho,
         lambda atual: _acrescentar_na_secao(atual or MODELOS[caminho], secao, linha),
-        commit_message=f"docs: kora registra {tipo} em {caminho.removesuffix('.md')}",
+        commit_message=f"{PREFIXO_COMMIT}{tipo} em {caminho.removesuffix('.md')}",
         vault_path=vault_path,
     )
     return caminho

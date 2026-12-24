@@ -9,15 +9,22 @@ mesmo padrao ja usado pelo GITHUB_TOKEN desde a Etapa 14. Conta de servico
 delegacao de dominio, so contas Google Workspace.
 """
 
+import time
+import uuid
+from collections import deque
 from datetime import datetime, timedelta
 
 from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
+from googleapiclient.errors import HttpError
 
 from backend import config
 
 ESCOPOS = ["https://www.googleapis.com/auth/calendar"]
 MAX_EVENTOS = 100
+
+# O que a KORA mudou na agenda, para desfazer.py reverter. So em memoria: some quando o servidor reinicia.
+mudancas: deque[dict] = deque(maxlen=20)
 
 
 class GoogleAgendaError(Exception):
@@ -42,6 +49,28 @@ def _credenciais() -> Credentials:
 
 def _servico():
     return build("calendar", "v3", credentials=_credenciais(), cache_discovery=False)
+
+
+def anotar_mudanca(antes: dict | None, depois: dict | None, desfaz: str | None = None) -> None:
+    """Guarda o item da API antes e depois de uma mudanca: sem `antes`, foi criado; sem `depois`, removido."""
+    mudancas.append(
+        {
+            "referencia": f"evento-{uuid.uuid4().hex[:8]}",
+            "quando": time.time(),
+            "antes": dict(antes) if antes else None,
+            "depois": dict(depois) if depois else None,
+            "desfaz": desfaz,
+        }
+    )
+
+
+def trocar_id(antigo: str, novo: str) -> None:
+    """Um evento apagado voltou como copia: as mudancas anteriores dele passam a valer para a copia."""
+    for mudanca in mudancas:
+        for item in (mudanca["antes"], mudanca["depois"]):
+            if item and item["id"] == antigo:
+                item["id"] = novo
+                item.pop("attendees", None)
 
 
 def _de_terceiros(item: dict) -> bool:
@@ -111,9 +140,24 @@ def criar_evento(titulo: str, inicio: datetime, fim: datetime, descricao: str = 
         "end": {"dateTime": fim.isoformat()},
     }
     item = _servico().events().insert(calendarId="primary", body=corpo).execute()
+    anotar_mudanca(None, item)
     return _formatar_evento(item)
+
+
+def ler_evento(evento_id: str) -> dict | None:
+    """O item da API com todos os campos, ou None se nao existir. Um evento apagado pode vir com status "cancelled"."""
+    try:
+        return _servico().events().get(calendarId="primary", eventId=evento_id).execute()
+    except HttpError as erro:
+        if erro.resp.status in (404, 410):
+            return None
+        raise
 
 
 def remover_evento(evento_id: str) -> None:
     """Remove um evento do calendario primario pelo id."""
+    # Lido antes de apagar: depois, o Google so garante o id.
+    item = ler_evento(evento_id)
     _servico().events().delete(calendarId="primary", eventId=evento_id).execute()
+    if item:
+        anotar_mudanca(item, None)

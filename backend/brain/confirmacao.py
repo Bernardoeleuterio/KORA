@@ -130,6 +130,13 @@ def registrar_eventos(eventos: list[dict]) -> None:
         turno.tem_texto_de_terceiros = True
 
 
+def exigir_neste_turno() -> None:
+    """Faz as ferramentas que alteram algo pedirem o "sim" ate o fim do turno."""
+    turno = _turno.get()
+    if turno is not None:
+        turno.tem_texto_de_terceiros = True
+
+
 def evento_listado(evento_id: str) -> dict:
     """O evento que o modelo viu neste turno; sem isso, o usuario confirmaria um id sem saber qual e."""
     turno = _turno.get()
