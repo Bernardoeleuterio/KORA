@@ -3,7 +3,7 @@
 from urllib.parse import quote
 
 from backend import config
-from backend.brain import confirmacao, lembretes, opcoes
+from backend.brain import confirmacao, lembretes, opcoes, rotinas
 
 MAX_NOTAS_POR_BUSCA = 5
 
@@ -69,11 +69,25 @@ def descrever(nome: str, args: dict, resultado: object) -> list[dict]:
     if nome == "concluir_lembrete" and isinstance(resultado, dict):
         verbo = "Cancelou" if resultado.get("situacao") == lembretes.CANCELADO else "Concluiu"
         return [_acao("🔔", f"{verbo} o lembrete “{resultado.get('lembrar', '')}”", lembretes.NOTA)]
+    if nome in ("salvar_rotina", "_salvar_rotina") and isinstance(resultado, dict):
+        verbo = "Mudou" if resultado.get("mudou") else "Criou"
+        return [_acao("⚡", f"{verbo} a rotina {resultado.get('rotina', '')}", rotinas.NOTA)]
+    if nome == "listar_rotinas":
+        return [_acao("⚡", "Consultou as rotinas", rotinas.NOTA)]
+    if nome in ("apagar_rotina", "_apagar_rotina") and isinstance(resultado, dict):
+        return [_acao("🗑️", f"Apagou a rotina {resultado.get('apagada', '')}", rotinas.NOTA)]
+    if nome == "silenciar_lembretes" and isinstance(resultado, dict):
+        ate = resultado.get("silenciados_ate")
+        return [_acao("🔕", f"Silenciou os lembretes até {ate}") if ate else _acao("🔔", "Voltou os lembretes")]
     return [_acao("⚙️", nome)]
 
 
 def lembrou(texto: str) -> dict:
     return _acao("🔔", f"Lembrou: {texto}", lembretes.NOTA)
+
+
+def chamou_rotina(nome: str) -> dict:
+    return _acao("⚡", f"Rotina {nome}", rotinas.NOTA)
 
 
 def listar(resposta) -> list[dict]:

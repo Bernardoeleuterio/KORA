@@ -41,7 +41,7 @@ def _pastas(notas: set[str]) -> list[dict]:
     return [{"nome": nome, "total": total} for nome, total in sorted(totais.items())]
 
 
-def _notas_recentes(notas: set[str]) -> list[dict]:
+def _notas_recentes(notas: set[str], maximo: int = MAX_NOTAS_RECENTES) -> list[dict]:
     """Pela data do commit: no servidor, todos os arquivos tem a data em que o Vault foi clonado."""
     # quotepath: sem isso o git devolve os acentos do caminho como codigos.
     registro = git.Repo(config.OBSIDIAN_VAULT_PATH).git.execute(
@@ -54,7 +54,7 @@ def _notas_recentes(notas: set[str]) -> list[dict]:
             quando = int(linha[1:])
         elif linha in notas and linha not in recentes:
             recentes[linha] = quando
-            if len(recentes) == MAX_NOTAS_RECENTES:
+            if len(recentes) == maximo:
                 break
     return [{"caminho": caminho, "alterada_em": quando} for caminho, quando in recentes.items()]
 

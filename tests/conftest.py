@@ -6,7 +6,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from backend import config  # noqa: E402
-from backend.brain import agenda, confirmacao, google_agenda, lembretes  # noqa: E402
+from backend.brain import agenda, confirmacao, google_agenda, lembretes, silencio  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -32,3 +32,9 @@ def sem_pedido_pendente(monkeypatch):
 @pytest.fixture(autouse=True)
 def sem_avisos_por_gravar(monkeypatch):
     monkeypatch.setattr(lembretes, "_por_gravar", {})
+
+
+@pytest.fixture(autouse=True)
+def sem_silencio(monkeypatch):
+    monkeypatch.setattr(silencio, "_lido", False)
+    monkeypatch.setattr(silencio, "_ate", None)

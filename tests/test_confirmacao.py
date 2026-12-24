@@ -132,7 +132,7 @@ def test_turno_sem_texto_de_terceiros_continua_sem_perguntar(monkeypatch, mundo)
     mundo.eventos = [MEU_EVENTO]
     _modelo(monkeypatch, mundo, [LISTAR], [CRIAR_EVENTO, MEMORIA, ("remover_evento_agenda", {"evento_id": "meu1"})])
 
-    resposta = main._responder("organize minha agenda")
+    resposta = main._responder("troca o dentista por uma consulta")
 
     assert mundo.feito == [("criar", "Consulta"), ("memoria", "gosta de café"), ("remover", "meu1")]
     assert resposta.confirmacao is None

@@ -207,4 +207,8 @@ def test_ferramentas_registra_todas_as_funcoes():
         tools.criar_lembrete_por_assunto,
         tools.listar_lembretes,
         tools.concluir_lembrete,
+        tools.silenciar_lembretes,
+        tools.salvar_rotina,
+        tools.listar_rotinas,
+        tools.apagar_rotina,
     ]
