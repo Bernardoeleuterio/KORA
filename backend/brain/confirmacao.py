@@ -197,13 +197,17 @@ def _normalizar(texto: str) -> str:
     return " ".join(palavra for palavra in palavras if palavra != "kora")
 
 
-def decidir(mensagem: str, escolha: dict | None = None) -> Decisao:
-    """Resolve o pedido pendente com a mensagem do usuario ou com o botao da tela (`escolha`: {"id", "aceita"})."""
+def decidir(mensagem: str, escolha: dict | None = None, opcao: dict | None = None) -> Decisao:
+    """Resolve o pedido pendente com a mensagem do usuario ou com o botao da tela (`escolha`: {"id", "aceita"}).
+
+    `opcao` ({"de_terceiros"}) marca o toque em um botao de resposta (ver opcoes.py): o texto dele foi
+    escolhido pelo modelo, entao nunca confirma um pedido.
+    """
     global _ultimo_pedido
     with _trava:
         # Quem retira o pedido da lista e o unico que pode executa-lo.
         if escolha is None:
-            frase = _normalizar(mensagem)
+            frase = _normalizar(mensagem) if opcao is None else ""
             aceita, recusa = frase in CONFIRMACOES, frase in RECUSAS
             pedidos = list(_pedidos.values())
             _pedidos.clear()
@@ -233,7 +237,8 @@ def decidir(mensagem: str, escolha: dict | None = None) -> Decisao:
         # Um "sim" repetido nao pode chegar ao modelo, que poderia repetir a acao.
         return Decisao(texto=PEDIDO_SEM_EFEITO)
     # O historico ainda cita o pedido abandonado: neste turno o modelo tambem nao age sozinho.
-    return Decisao(desconfiar=ultimo == "sem_efeito")
+    # O mesmo vale para um botao escrito em um turno com texto de terceiros, que pode ter ditado o que ele diz.
+    return Decisao(desconfiar=ultimo == "sem_efeito" or (opcao is not None and opcao.get("de_terceiros") is not False))
 
 
 def _executar(pedido: Pedido) -> Decisao:

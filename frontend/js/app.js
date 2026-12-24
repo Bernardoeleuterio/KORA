@@ -62,10 +62,10 @@ let idDoServidor = null;
 let temporizadorReconexao = null;
 let temporizadorPong = null;
 
-// Mensagem ainda sem resposta: {id, mensagem, voz, servidor, criadaEm, confirmacao}.
+// Mensagem ainda sem resposta: {id, mensagem, voz, servidor, criadaEm, confirmacao, opcao}.
 // `servidor` e o processo que a recebeu (null enquanto nao foi enviada);
-// `confirmacao` e o botao tocado em um pedido, se for o caso. Fica tambem no
-// localStorage, para sobreviver ao app fechado.
+// `confirmacao` e o botao tocado em um pedido, e `opcao` marca o toque em um botao
+// de resposta. Fica tambem no localStorage, para sobreviver ao app fechado.
 let pendente = null;
 
 // Conversa por voz: a ultima mensagem foi falada, entao o microfone reabre
@@ -297,6 +297,7 @@ function adicionarResposta(dados) {
     }
 
     if (dados.confirmacao) bolha.appendChild(montarPedido(dados.confirmacao));
+    if (dados.opcoes) bolha.appendChild(montarOpcoes(dados.opcoes));
 
     // Mostra o comeco da resposta; ir direto ao fim esconderia as longas.
     chat.scrollTop = bolha.offsetTop - chat.offsetTop - 12;
@@ -425,8 +426,8 @@ function enviarPendente() {
     }
     pendente.servidor = idDoServidor;
     guardarPendente();
-    const { id, mensagem, voz, confirmacao } = pendente;
-    socket.send(JSON.stringify({ id, mensagem, voz, confirmacao }));
+    const { id, mensagem, voz, confirmacao, opcao } = pendente;
+    socket.send(JSON.stringify({ id, mensagem, voz, confirmacao, opcao }));
 }
 
 function conectar() {
@@ -537,14 +538,17 @@ function novoId() {
     return crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
 
-function enviarMensagem(mensagem, confirmacao = null) {
+function enviarMensagem(mensagem, confirmacao = null, opcao = null) {
     if (!mensagem || pendente || tokenRecusado) return false;
     pararFala();
-    conversaPorVoz = mensagemFalada;
+    // Tocar em uma opcao no meio de uma conversa por voz nao encerra a conversa.
+    conversaPorVoz = mensagemFalada || (opcao !== null && conversaPorVoz);
+    // O microfone pode ter reaberto depois da pergunta: sem isso, ouviria algo que ja nao da para enviar.
+    if (opcao && reconhecimentoDeVoz) reconhecimentoDeVoz.abort();
     adicionarMensagem(mensagem, "usuario");
-    // Qualquer mensagem responde ou descarta o pedido anterior.
-    chat.querySelectorAll(".pedido button").forEach((botao) => (botao.disabled = true));
-    pendente = { id: novoId(), mensagem, voz: vozAtiva, servidor: null, criadaEm: Date.now(), confirmacao };
+    // Qualquer mensagem responde ou descarta o pedido e as opcoes anteriores.
+    chat.querySelectorAll(".pedido button, .opcoes button").forEach((botao) => (botao.disabled = true));
+    pendente = { id: novoId(), mensagem, voz: vozAtiva, servidor: null, criadaEm: Date.now(), confirmacao, opcao };
     guardarPendente();
     atualizarEntrada();
     atualizarOrbe();

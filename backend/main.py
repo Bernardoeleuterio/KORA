@@ -14,7 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from backend import config
-from backend.brain import acoes, briefing, busca_semantica, confirmacao, historico, llm, tools
+from backend.brain import acoes, briefing, busca_semantica, confirmacao, historico, llm, opcoes, tools
 from backend.voice import tts
 
 logger = logging.getLogger("kora.servidor")
@@ -37,10 +37,13 @@ app = FastAPI(title="KORA", lifespan=ciclo_de_vida)
 
 class MensagemChat(BaseModel):
     mensagem: str
+    # O campo `opcoes` da resposta anterior, se a mensagem for uma das opcoes dela.
+    opcao: dict | None = None
 
 
 class RespostaChat(BaseModel):
     resposta: str
+    opcoes: dict | None = None
 
 
 class RespostaBriefing(BaseModel):
@@ -62,6 +65,8 @@ class Resposta(BaseModel):
     aviso: str | None = None
     # Pedido que espera o "sim" do usuario (ver confirmacao.py).
     confirmacao: dict | None = None
+    # Botoes de resposta: {"itens", "de_terceiros"} (ver opcoes.py).
+    opcoes: dict | None = None
 
 
 def _perguntar_ao_gemini(mensagem: str, desconfiar: bool) -> Resposta:
@@ -70,7 +75,10 @@ def _perguntar_ao_gemini(mensagem: str, desconfiar: bool) -> Resposta:
     with confirmacao.novo_turno(desconfiar) as turno:
         resposta = llm.perguntar(mensagem, tools=tools.FERRAMENTAS, historico=turnos_anteriores)
     pedido = confirmacao.concluir_turno(turno)
-    texto = pedido.perguntar_depois_de(resposta.text) if pedido else resposta.text
+    texto, itens = opcoes.ler(resposta)
+    if pedido:
+        # Uma pergunta por vez: so a da confirmacao aparece.
+        texto, itens = pedido.perguntar_depois_de(resposta.text), []
     aviso = AVISO_SEM_FERRAMENTAS if getattr(resposta, "sem_ferramentas", False) else None
     return Resposta(
         # O Gemini pode terminar sem texto depois de usar ferramentas.
@@ -78,12 +86,16 @@ def _perguntar_ao_gemini(mensagem: str, desconfiar: bool) -> Resposta:
         acoes=acoes.listar(resposta),
         aviso=aviso,
         confirmacao=pedido.para_tela() if pedido else None,
+        opcoes={"itens": itens, "de_terceiros": turno.tem_texto_de_terceiros} if itens else None,
     )
 
 
-def _responder(mensagem: str, escolha: dict | None = None) -> Resposta:
-    """Responde a mensagem e salva os dois turnos. `escolha` e o botao de um pedido de confirmacao."""
-    decisao = confirmacao.decidir(mensagem, escolha)
+def _responder(mensagem: str, escolha: dict | None = None, opcao: dict | None = None) -> Resposta:
+    """Responde a mensagem e salva os dois turnos.
+
+    `escolha` e o botao de um pedido de confirmacao; `opcao`, o de uma resposta sugerida.
+    """
+    decisao = confirmacao.decidir(mensagem, escolha, opcao)
     if decisao.texto is None:
         resposta = _perguntar_ao_gemini(mensagem, decisao.desconfiar)
     else:
@@ -107,10 +119,12 @@ ID_SERVIDOR = uuid.uuid4().hex
 _respostas: OrderedDict[str, asyncio.Task[Resposta]] = OrderedDict()
 
 
-def _responder_uma_vez(id_mensagem: str, mensagem: str, escolha: dict | None = None) -> asyncio.Task[Resposta]:
+def _responder_uma_vez(
+    id_mensagem: str, mensagem: str, escolha: dict | None = None, opcao: dict | None = None
+) -> asyncio.Task[Resposta]:
     if id_mensagem not in _respostas:
         # Em outra thread: a chamada e bloqueante e pararia o servidor inteiro.
-        _respostas[id_mensagem] = asyncio.create_task(run_in_threadpool(_responder, mensagem, escolha))
+        _respostas[id_mensagem] = asyncio.create_task(run_in_threadpool(_responder, mensagem, escolha, opcao))
         while len(_respostas) > MAX_RESPOSTAS_GUARDADAS:
             _respostas.popitem(last=False)
     return _respostas[id_mensagem]
@@ -134,7 +148,7 @@ async def _atender(websocket: WebSocket, dados: dict) -> None:
         try:
             # shield: fechar esta conexao nao pode cancelar a resposta que a proxima vai buscar.
             resposta = await asyncio.shield(
-                _responder_uma_vez(id_mensagem, dados.get("mensagem", ""), dados.get("confirmacao"))
+                _responder_uma_vez(id_mensagem, dados.get("mensagem", ""), dados.get("confirmacao"), dados.get("opcao"))
             )
             await websocket.send_json({"tipo": "resposta", "id": id_mensagem, **resposta.model_dump()})
             if dados.get("voz"):
@@ -154,7 +168,8 @@ def health() -> dict:
 
 @app.post("/chat", response_model=RespostaChat, dependencies=[Depends(exigir_token_http)])
 def chat(corpo: MensagemChat) -> RespostaChat:
-    return RespostaChat(resposta=_responder(corpo.mensagem).texto)
+    resposta = _responder(corpo.mensagem, opcao=corpo.opcao)
+    return RespostaChat(resposta=resposta.texto, opcoes=resposta.opcoes)
 
 
 @app.post("/agente/briefing", response_model=RespostaBriefing, dependencies=[Depends(exigir_token_http)])

@@ -58,7 +58,7 @@ def test_chat_retorna_resposta_do_gemini(monkeypatch):
     resposta = cliente.post("/chat", json={"mensagem": "ola kora"})
 
     assert resposta.status_code == 200
-    assert resposta.json() == {"resposta": "resposta de teste"}
+    assert resposta.json() == {"resposta": "resposta de teste", "opcoes": None}
     assert chamadas == [("ola kora", main.tools.FERRAMENTAS, [])]
 
     turnos_salvos = main.historico.carregar_recentes()
@@ -132,7 +132,7 @@ def test_websocket_responde_com_as_ferramentas(monkeypatch):
         resposta = _conversar(websocket, id="m1")
 
     assert chamadas == [("oi", main.tools.FERRAMENTAS, [])]
-    assert resposta == {"tipo": "resposta", "id": "m1", "texto": "Ola mundo", "acoes": [], "aviso": None, "confirmacao": None}
+    assert resposta == {"tipo": "resposta", "id": "m1", "texto": "Ola mundo", "acoes": [], "aviso": None, "confirmacao": None, "opcoes": None}
     assert main.historico.carregar_recentes() == [
         {"papel": "usuario", "conteudo": "oi"},
         {"papel": "kora", "conteudo": "Ola mundo"},
@@ -278,7 +278,7 @@ def test_chat_com_token_correto_funciona(monkeypatch):
     )
 
     assert resposta.status_code == 200
-    assert resposta.json() == {"resposta": "ok"}
+    assert resposta.json() == {"resposta": "ok", "opcoes": None}
 
 
 def test_agente_briefing_sem_token_e_rejeitado_quando_token_esta_configurado(monkeypatch):

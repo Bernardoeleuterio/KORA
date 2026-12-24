@@ -3,7 +3,7 @@
 from urllib.parse import quote
 
 from backend import config
-from backend.brain import confirmacao
+from backend.brain import confirmacao, opcoes
 
 MAX_NOTAS_POR_BUSCA = 5
 
@@ -47,6 +47,9 @@ def descrever(nome: str, args: dict, resultado: object) -> list[dict]:
         # A ferramenta devolve a recusa como texto, sem erro.
         if str(resultado).startswith("Registrado em "):
             return [_acao("🧠", "Anotou na memória", str(resultado).removeprefix("Registrado em "))]
+        return []
+    if nome == opcoes.NOME_DA_FERRAMENTA:
+        # Os proprios botoes ja aparecem na tela.
         return []
     return [_acao("⚙️", nome)]
 
