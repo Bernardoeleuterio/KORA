@@ -19,6 +19,8 @@ from backend.brain import (
     obsidian_tool,
     opcoes,
     pedacos,
+    rotinas,
+    silencio,
 )
 
 
@@ -75,6 +77,7 @@ def _detalhes(**campos: str) -> list[dict]:
 
 
 def _descrever_nota(caminho_relativo: str, conteudo: str) -> dict:
+    rotinas.recusar_edicao_direta(caminho_relativo)
     nome = confirmacao.nome_curto(caminho_relativo.removesuffix(".md"))
     detalhes = _detalhes(nota=caminho_relativo, texto=conteudo or "(vazio)")
     try:
@@ -96,6 +99,7 @@ def criar_ou_editar_nota(caminho_relativo: str, conteudo: str) -> str:
         caminho_relativo: caminho da nota a partir da raiz do Vault, ex: "Diario/2026-07-30.md".
         conteudo: conteudo Markdown completo que a nota deve ter apos a operacao.
     """
+    rotinas.recusar_edicao_direta(caminho_relativo)
     obsidian_tool.write_note(caminho_relativo, conteudo)
     return f"Nota salva em {caminho_relativo}"
 
@@ -418,6 +422,68 @@ def concluir_lembrete(assunto: str, lembrar: str = "", cancelar: bool = False) -
     return lembretes.concluir(assunto, lembrar, cancelar)
 
 
+@confirmacao.exige_confirmacao(silencio.descrever)
+def silenciar_lembretes(minutos: int = 60) -> dict:
+    """Silencia os lembretes por assunto por um tempo; depois eles voltam sozinhos.
+
+    Args:
+        minutos: por quanto tempo, ate 1440 (24 horas); 0 para os lembretes voltarem agora.
+    """
+    return silencio.silenciar(minutos)
+
+
+def _sempre_com_sim(ferramenta, *argumentos) -> dict:
+    """Os passos de uma rotina valem como pedido do usuario em outros dias: sem o "sim", uma nota lida poderia dita-los."""
+    confirmacao.exigir_neste_turno()
+    resultado = ferramenta(*argumentos)
+    if resultado.get("situacao") == confirmacao.AGUARDANDO:
+        resultado["aviso"] = (
+            "Nada foi feito ainda: mexer em rotinas sempre precisa do sim do usuario. "
+            "O sistema ja vai mostrar o pedido e perguntar a ele. Nao diga que foi feito e nao tente de novo."
+        )
+    return resultado
+
+
+@confirmacao.exige_confirmacao(rotinas.descrever_salvar)
+def _salvar_rotina(nome: str, frases: list[str], passos: list[str]) -> dict:
+    return rotinas.salvar(nome, frases, passos)
+
+
+@confirmacao.exige_confirmacao(rotinas.descrever_apagar)
+def _apagar_rotina(nome: str) -> dict:
+    return rotinas.apagar(nome)
+
+
+def salvar_rotina(nome: str, frases: list[str], passos: list[str]) -> dict:
+    """Guarda uma rotina: uma frase do Bernardo que dispara varias acoes. Nao execute os passos agora.
+
+    Use quando ele disser algo como "quando eu disser modo estudo, faz X e Y" ou pedir para mudar uma rotina; para
+    mudar, leia antes com listar_rotinas e passe todos os passos. So para lembrar algo, use criar_lembrete_por_assunto.
+
+    Args:
+        nome: nome curto, ex: "Modo estudo".
+        frases: ate 4 frases que chamam a rotina; lista vazia usa o nome ou mantem as atuais.
+        passos: 1 a 6 acoes em portugues, com as palavras dele, ex: ["silenciar os lembretes por 1 hora"].
+    """
+    return _sempre_com_sim(_salvar_rotina, nome, frases, passos)
+
+
+def listar_rotinas() -> list[dict]:
+    """Lista as rotinas do Bernardo: nome, frases que chamam e passos."""
+    # Se ele pediu uma por um nome parecido, o modelo pode seguir os passos daqui: vale o mesmo "sim".
+    confirmacao.exigir_neste_turno()
+    return rotinas.listar()
+
+
+def apagar_rotina(nome: str) -> dict:
+    """Apaga uma rotina.
+
+    Args:
+        nome: nome da rotina, como em listar_rotinas.
+    """
+    return _sempre_com_sim(_apagar_rotina, nome)
+
+
 FERRAMENTAS = [
     ler_nota,
     ler_secao_da_nota,
@@ -439,4 +505,8 @@ FERRAMENTAS = [
     criar_lembrete_por_assunto,
     listar_lembretes,
     concluir_lembrete,
+    silenciar_lembretes,
+    salvar_rotina,
+    listar_rotinas,
+    apagar_rotina,
 ]

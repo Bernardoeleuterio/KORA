@@ -47,7 +47,7 @@ INDICE_BRANCH = os.getenv("INDICE_BRANCH", "kora-indice").strip()
 # ainda pode ler e escrever nelas.
 INDICE_EXCLUIR = [
     padrao.strip()
-    for padrao in os.getenv("INDICE_EXCLUIR", "Diario/Briefing-*,Templates/*,Memoria/Lembretes.md").split(",")
+    for padrao in os.getenv("INDICE_EXCLUIR", "Diario/Briefing-*,Templates/*,Memoria/Lembretes.md,Memoria/Rotinas.md").split(",")
     if padrao.strip()
 ]
 

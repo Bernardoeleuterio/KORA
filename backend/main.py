@@ -25,6 +25,7 @@ from backend.brain import (
     llm,
     opcoes,
     painel,
+    rotinas,
     tools,
 )
 from backend.voice import tts
@@ -95,12 +96,21 @@ def _perguntar_ao_gemini(
     extras = {"foto": foto} if foto else {}
     if falada:
         extras["falada"] = True
-    do_assunto = lembretes.para_mensagem(mensagem)
-    if do_assunto:
-        extras["contexto"] = lembretes.contexto(do_assunto)
+    etapas = rotinas.preparar(mensagem)
+    if etapas and etapas.resposta:
+        itens = etapas.opcoes[: opcoes.MAX_OPCOES]
+        return Resposta(texto=etapas.resposta, opcoes={"itens": itens, "de_terceiros": False} if itens else None)
+    rotina = etapas.rotina if etapas else None
+    # Chamar a rotina "modo estudo" nao e falar do assunto estudo.
+    do_assunto = [] if rotina else lembretes.para_mensagem(mensagem)
+    contextos = [lembretes.contexto(do_assunto)] if do_assunto else []
+    if etapas:
+        contextos.append(etapas.contexto)
+    if contextos:
+        extras["contexto"] = "\n\n".join(contextos)
     turnos_anteriores = historico.carregar_recentes()
     # O texto dentro de uma foto e de terceiros: gravar algo a partir dela pede o "sim" do usuario.
-    with confirmacao.novo_turno(desconfiar or foto is not None) as turno:
+    with confirmacao.novo_turno(desconfiar or foto is not None, em_etapas=etapas is not None) as turno:
         try:
             resposta = llm.perguntar(mensagem, tools=tools.FERRAMENTAS, historico=turnos_anteriores, **extras)
         except Exception as erro:
@@ -116,6 +126,15 @@ def _perguntar_ao_gemini(
         imagem.lembrar(foto_nova)
     pedido = confirmacao.concluir_turno(turno)
     texto, itens = opcoes.ler(resposta)
+    feitas = acoes.listar(resposta)
+    if etapas and not texto:
+        texto = rotinas.sem_final(feitas)
+    if rotina:
+        if getattr(resposta, "sem_ferramentas", False):
+            # O fallback le os passos, mas nao faz nenhum: a resposta dele poderia parecer que fez.
+            texto, itens = rotinas.SEM_FERRAMENTAS.format(nome=rotina.nome), []
+        else:
+            feitas.insert(0, acoes.chamou_rotina(rotina.nome))
     lembrados = []
     if texto and do_assunto:
         texto, lembrados = lembretes.completar_resposta(texto, do_assunto)
@@ -128,7 +147,7 @@ def _perguntar_ao_gemini(
     return Resposta(
         # O Gemini pode terminar sem texto depois de usar ferramentas.
         texto=texto or RESPOSTA_VAZIA,
-        acoes=acoes.listar(resposta) + [acoes.lembrou(lembrete.texto) for lembrete in lembrados],
+        acoes=feitas + [acoes.lembrou(lembrete.texto) for lembrete in lembrados],
         aviso=aviso,
         confirmacao=pedido.para_tela() if pedido else None,
         opcoes={"itens": itens, "de_terceiros": turno.tem_texto_de_terceiros} if itens else None,

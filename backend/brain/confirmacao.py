@@ -25,6 +25,8 @@ logger = logging.getLogger("kora.confirmacao")
 VALIDADE_SEGUNDOS = 5 * 60
 MAX_CARACTERES_NA_PERGUNTA = 120
 MAX_ACOES_NA_PERGUNTA = 3
+# Em um turno de etapas a pergunta diz tudo o que o "sim" libera, ate este tanto.
+MAX_ACOES_EM_ETAPAS = 6
 
 AGUARDANDO = "aguardando_confirmacao"
 RESPOSTA_AO_MODELO = {
@@ -32,6 +34,14 @@ RESPOSTA_AO_MODELO = {
     "aviso": (
         "Nada foi feito ainda: este turno tem texto escrito por outras pessoas, entao o usuario precisa confirmar. "
         "O sistema ja vai mostrar o pedido e perguntar a ele. Nao diga que foi feito e nao tente de novo."
+    ),
+}
+RESPOSTA_EM_ETAPAS = {
+    "situacao": AGUARDANDO,
+    "aviso": (
+        "Nada foi feito ainda: num pedido de varias etapas, o usuario confirma todas as alteracoes de uma vez. "
+        "O sistema ja vai mostrar a lista e perguntar a ele. Siga com os outros passos, nao diga que foi feito e nao "
+        "tente de novo."
     ),
 }
 # Uma ferramenta devolve {"situacao": NAO_FEITO, "mensagem": ...} quando decidiu nao fazer
@@ -65,6 +75,8 @@ class Acao:
 @dataclass
 class Turno:
     tem_texto_de_terceiros: bool = False
+    # Rotina ou pedido de varias etapas (ver rotinas.py): tambem pede o "sim", um so para tudo.
+    em_etapas: bool = False
     eventos: dict[str, dict] = field(default_factory=dict)
     acoes: list[Acao] = field(default_factory=list)
     # Horarios com conflito que o usuario ainda nao conhece (ver agenda.py).
@@ -76,12 +88,16 @@ class Turno:
 @dataclass
 class Pedido:
     acoes: list[Acao]
+    em_etapas: bool = False
     id: str = field(default_factory=lambda: uuid.uuid4().hex)
     expira_em: float = field(default_factory=lambda: time.monotonic() + VALIDADE_SEGUNDOS)
 
     def pergunta(self) -> str:
         """Escrita pelo codigo: o texto do modelo pode ter sido induzido a descrever outra coisa."""
-        return f"Ainda não fiz nada: preciso da sua confirmação para {_resumir(self.acoes)}. Posso fazer?"
+        return f"Ainda não fiz nada: preciso da sua confirmação para {self.resumir(self.acoes)}. Posso fazer?"
+
+    def resumir(self, acoes: list[Acao]) -> str:
+        return _resumir(acoes, MAX_ACOES_EM_ETAPAS if self.em_etapas else MAX_ACOES_NA_PERGUNTA)
 
     def perguntar_depois_de(self, texto: str | None) -> str:
         if not texto:
@@ -118,8 +134,9 @@ _ultimo_pedido: str | None = None
 
 
 @contextmanager
-def novo_turno(desconfiar: bool = False) -> Iterator[Turno]:
-    turno = Turno(tem_texto_de_terceiros=desconfiar)
+def novo_turno(desconfiar: bool = False, em_etapas: bool = False) -> Iterator[Turno]:
+    # As etapas leem notas no caminho, e o texto delas pode ser de outra pessoa.
+    turno = Turno(tem_texto_de_terceiros=desconfiar or em_etapas, em_etapas=em_etapas)
     ficha = _turno.set(turno)
     try:
         yield turno
@@ -187,7 +204,7 @@ def exige_confirmacao(descrever: Callable[..., dict], conferir: Callable[..., di
                 if recusa:
                     return recusa
                 turno.acoes.append(Acao(ferramenta.__name__, ferramenta, argumentos, descrever(**argumentos)))
-            return dict(RESPOSTA_AO_MODELO)
+            return dict(RESPOSTA_EM_ETAPAS if turno.em_etapas else RESPOSTA_AO_MODELO)
 
         return executar_ou_pedir
 
@@ -201,7 +218,7 @@ def concluir_turno(turno: Turno) -> Pedido | None:
         _ultimo_pedido = None
         if not turno.acoes:
             return None
-        pedido = Pedido(turno.acoes)
+        pedido = Pedido(turno.acoes, em_etapas=turno.em_etapas)
         _pedidos[pedido.id] = pedido
         return pedido
 
@@ -217,8 +234,8 @@ def nome_curto(texto: str) -> str:
     return f"{limpo[:MAX_CARACTERES_NA_PERGUNTA]}…" if len(limpo) > MAX_CARACTERES_NA_PERGUNTA else limpo
 
 
-def _resumir(acoes: list[Acao]) -> str:
-    if len(acoes) > MAX_ACOES_NA_PERGUNTA:
+def _resumir(acoes: list[Acao], maximo: int = MAX_ACOES_NA_PERGUNTA) -> str:
+    if len(acoes) > maximo:
         return f"fazer {len(acoes)} alterações, listadas na tela"
     return "; ".join(acao.descricao["resumo"] for acao in acoes)
 
@@ -254,7 +271,9 @@ def decidir(mensagem: str, escolha: dict | None = None, opcao: dict | None = Non
 
         if aceita and len(validos) > 1:
             # Dois turnos ao mesmo tempo: um "sim" nao diz a qual deles. Mostra tudo e pergunta de novo.
-            junto = Pedido([acao for pedido in validos for acao in pedido.acoes])
+            junto = Pedido(
+                [acao for pedido in validos for acao in pedido.acoes], em_etapas=any(p.em_etapas for p in validos)
+            )
             _pedidos[junto.id] = junto
             return Decisao(texto=junto.pergunta(), pedido=junto)
         if pedidos:
@@ -292,8 +311,8 @@ def _executar(pedido: Pedido) -> Decisao:
         resultados.append((acao.nome, acao.argumentos, resultado))
     partes = []
     if feitas:
-        partes.append(f"Pronto, acabei de {_resumir(feitas)}.")
+        partes.append(f"Pronto, acabei de {pedido.resumir(feitas)}.")
     if falhas:
-        partes.append(f"Deu erro ao {_resumir(falhas)}. Confira antes de pedir de novo.")
+        partes.append(f"Deu erro ao {pedido.resumir(falhas)}. Confira antes de pedir de novo.")
     partes += recusas
     return Decisao(texto=" ".join(partes), feitas=resultados)

@@ -21,7 +21,7 @@ from datetime import date, datetime, timedelta
 import git
 
 from backend import config
-from backend.brain import busca_semantica, confirmacao, memoria, obsidian_tool
+from backend.brain import busca_semantica, confirmacao, memoria, obsidian_tool, silencio
 
 logger = logging.getLogger("kora.lembretes")
 
@@ -442,6 +442,9 @@ def para_mensagem(mensagem: str, vault_path: str | None = None) -> list[Lembrete
             if not (lembrete.ultimo and lembrete.ultimo <= agora < lembrete.ultimo + INTERVALO)
             and any(_fala_de(mensagem, palavras, forma) for forma in lembrete.formas)
         ]
+        # Por ultimo: saber do silencio pode ir a rede, e quase nenhuma mensagem chega ate aqui.
+        if prontos and silencio.ativo_ate():
+            return []
         # Quem avisou menos vai primeiro; empate fica na ordem da nota.
         return sorted(prontos, key=lambda lembrete: lembrete.avisos)[:MAX_POR_MENSAGEM]
     except Exception as erro:
