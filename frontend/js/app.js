@@ -1,6 +1,8 @@
 if ("serviceWorker" in navigator) {
     navigator.serviceWorker
         .register("sw.js", { updateViaCache: "none" })
+        // O navegador demora a procurar uma versao nova sozinho, e a copia sem internet ficaria para tras.
+        .then((registro) => navigator.onLine && registro.update())
         .catch((erro) => console.error("Falha ao registrar service worker:", erro));
 }
 
