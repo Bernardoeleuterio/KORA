@@ -205,7 +205,7 @@ def _erro_do_gemini(codigo, mensagem):
 def fallback(monkeypatch):
     chamadas = []
 
-    def fake(pergunta, system_instruction=None, historico=None):
+    def fake(pergunta, system_instruction=None, historico=None, **_):
         chamadas.append(system_instruction)
         return llm.RespostaFallback("resposta so de texto")
 

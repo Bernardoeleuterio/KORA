@@ -44,8 +44,12 @@ MODELO = (
 )
 
 SEM_FERRAMENTAS = (
-    "Não consegui fazer a rotina “{nome}”: a cota do Gemini acabou, e sem ele não acesso suas notas nem a agenda. "
-    "Tente de novo mais tarde."
+    "Não consegui fazer a rotina “{nome}”: o Gemini está sem cota ou fora do ar, e só com ele eu mexo nas suas notas "
+    "e na agenda. Tente de novo mais tarde."
+)
+ETAPAS_SEM_FERRAMENTAS = (
+    "Não consegui fazer esse pedido em etapas: o Gemini está sem cota ou fora do ar, e só com ele eu mexo nas suas "
+    "notas e na agenda. Tente de novo mais tarde."
 )
 
 # O limite de rodadas e o padrao do google-genai (maximum_remote_calls=10).

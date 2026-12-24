@@ -83,6 +83,8 @@ class Turno:
     conflitos_novos: set[tuple] = field(default_factory=set)
     # O que ja mudou de verdade neste turno: (ferramenta, argumentos, resultado).
     feitas: list[tuple[str, dict, object]] = field(default_factory=list)
+    # Alguma ferramenta que altera algo chegou a rodar, mesmo que tenha dado erro no meio.
+    alterou: bool = False
 
 
 @dataclass
@@ -195,8 +197,11 @@ def exige_confirmacao(descrever: Callable[..., dict], conferir: Callable[..., di
             ligados.apply_defaults()
             argumentos = dict(ligados.arguments)
             if not turno.tem_texto_de_terceiros:
+                ja_alterou, turno.alterou = turno.alterou, True
                 resultado = ferramenta(*args, **kwargs)
-                if not foi_recusada(resultado):
+                if foi_recusada(resultado):
+                    turno.alterou = ja_alterou
+                else:
                     turno.feitas.append((ferramenta.__name__, argumentos, resultado))
                 return resultado
             if not any(a.nome == ferramenta.__name__ and a.argumentos == argumentos for a in turno.acoes):

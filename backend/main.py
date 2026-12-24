@@ -8,12 +8,11 @@ from collections import OrderedDict
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, WebSocket, WebSocketDisconnect, status
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Response, WebSocket, WebSocketDisconnect, status
 from fastapi.concurrency import run_in_threadpool
-from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from backend import config
+from backend import config, tela_offline
 from backend.brain import (
     acoes,
     briefing,
@@ -23,6 +22,7 @@ from backend.brain import (
     imagem,
     lembretes,
     llm,
+    modelos,
     opcoes,
     painel,
     rotinas,
@@ -35,8 +35,10 @@ logger = logging.getLogger("kora.servidor")
 
 DIRETORIO_FRONTEND = Path(__file__).resolve().parent.parent / "frontend"
 
-AVISO_SEM_FERRAMENTAS = "Cota do Gemini esgotada: esta resposta não teve acesso às notas nem à agenda."
-AVISO_SEM_FOTO = "Cota do Gemini esgotada: esta resposta não viu a foto e não teve acesso às notas nem à agenda."
+AVISO_SEM_FERRAMENTAS = "Respondi com o modelo reserva: agora não consigo ver nem mudar suas notas e sua agenda."
+AVISO_SO_LEITURA = "Respondi com o modelo reserva: agora só consigo consultar suas notas e sua agenda, sem mudar nada."
+AVISO_SEM_FOTO = "O modelo reserva não vê fotos nem consegue mudar suas notas e sua agenda."
+ERRO_NO_MEIO = "Parei no meio e não sei se a mudança foi feita. Confira nas notas ou na agenda antes de pedir de novo."
 AVISO_SEM_VOZ = "Não consegui gerar a voz desta resposta."
 RESPOSTA_VAZIA = "Nao consegui formular uma resposta. Pode perguntar de novo?"
 
@@ -107,6 +109,8 @@ def _perguntar_ao_gemini(
     contextos = [lembretes.contexto(do_assunto)] if do_assunto else []
     if etapas:
         contextos.append(etapas.contexto)
+        # O modelo reserva nao faz as etapas, e o contexto leva nomes de notas.
+        extras["so_gemini"] = True
     if contextos:
         extras["contexto"] = "\n\n".join(contextos)
     turnos_anteriores = historico.carregar_recentes()
@@ -115,11 +119,15 @@ def _perguntar_ao_gemini(
         try:
             resposta = llm.perguntar(mensagem, tools=tools.FERRAMENTAS, historico=turnos_anteriores, **extras)
         except Exception as erro:
-            if not _acoes_feitas(turno):
+            # Os modelos sumiram depois de montar um pedido: ainda da para mostra-lo e perguntar.
+            so_falta_o_sim = bool(turno.acoes) and isinstance(erro, llm.NenhumModeloRespondeu)
+            if not _acoes_feitas(turno) and not so_falta_o_sim:
+                if turno.alterou:
+                    raise RuntimeError(ERRO_NO_MEIO) from erro
                 raise
-            logger.warning("O Gemini falhou depois de uma acao concluida (%s)", type(erro).__name__)
+            logger.warning("O Gemini falhou no meio do turno (%s)", type(erro).__name__)
             resposta = None
-    if _acoes_feitas(turno) and (resposta is None or getattr(resposta, "sem_ferramentas", False)):
+    if resposta is None or (_acoes_feitas(turno) and getattr(resposta, "sem_ferramentas", False)):
         # O fallback nao sabe o que ja foi feito e poderia negar: o usuario pediria de novo.
         return _contar_o_que_foi_feito(turno)
     if foto_nova:
@@ -128,14 +136,14 @@ def _perguntar_ao_gemini(
     pedido = confirmacao.concluir_turno(turno)
     texto, itens = opcoes.ler(resposta)
     feitas = acoes.listar(resposta)
-    if etapas and not texto:
+    etapas_sem_gemini = etapas is not None and getattr(resposta, "sem_ferramentas", False)
+    if etapas_sem_gemini:
+        texto = rotinas.SEM_FERRAMENTAS.format(nome=rotina.nome) if rotina else rotinas.ETAPAS_SEM_FERRAMENTAS
+        itens = []
+    elif etapas and not texto:
         texto = rotinas.sem_final(feitas)
-    if rotina:
-        if getattr(resposta, "sem_ferramentas", False):
-            # O fallback le os passos, mas nao faz nenhum: a resposta dele poderia parecer que fez.
-            texto, itens = rotinas.SEM_FERRAMENTAS.format(nome=rotina.nome), []
-        else:
-            feitas.insert(0, acoes.chamou_rotina(rotina.nome))
+    if rotina and not etapas_sem_gemini:
+        feitas.insert(0, acoes.chamou_rotina(rotina.nome))
     lembrados = []
     if texto and do_assunto:
         texto, lembrados = lembretes.completar_resposta(texto, do_assunto)
@@ -143,8 +151,10 @@ def _perguntar_ao_gemini(
         # Uma pergunta por vez: so a da confirmacao aparece.
         texto, itens = pedido.perguntar_depois_de(texto), []
     aviso = None
-    if getattr(resposta, "sem_ferramentas", False):
-        aviso = AVISO_SEM_FOTO if foto else AVISO_SEM_FERRAMENTAS
+    if getattr(resposta, "sem_ferramentas", False) and not etapas_sem_gemini:
+        aviso = AVISO_SO_LEITURA if getattr(resposta, "le_notas", False) else AVISO_SEM_FERRAMENTAS
+        if foto:
+            aviso = AVISO_SEM_FOTO
     return Resposta(
         # O Gemini pode terminar sem texto depois de usar ferramentas.
         texto=texto or RESPOSTA_VAZIA,
@@ -162,7 +172,10 @@ def _acoes_feitas(turno: confirmacao.Turno) -> list[dict]:
 def _contar_o_que_foi_feito(turno: confirmacao.Turno) -> Resposta:
     feitas = _acoes_feitas(turno)
     resumo = "; ".join(acao["texto"][0].lower() + acao["texto"][1:] for acao in feitas)
-    texto = f"Isto já foi feito: {resumo}. O Gemini parou antes de eu terminar a resposta, mas não precisa pedir de novo."
+    # Sem nada feito, so ha um pedido esperando o "sim": a pergunta dele basta.
+    texto = ""
+    if feitas:
+        texto = f"Isto já foi feito: {resumo}. O Gemini parou antes de eu terminar a resposta, mas não precisa pedir de novo."
     pedido = confirmacao.concluir_turno(turno)
     return Resposta(
         texto=pedido.perguntar_depois_de(texto) if pedido else texto,
@@ -291,7 +304,7 @@ async def _atender(websocket: WebSocket, dados: dict, falas: dict[str, asyncio.T
         except (WebSocketDisconnect, asyncio.CancelledError):
             raise
         except Exception as erro:
-            await websocket.send_json({"tipo": "erro", "id": id_mensagem, "mensagem": str(erro)})
+            await websocket.send_json({"tipo": "erro", "id": id_mensagem, "mensagem": modelos.explicar(erro)})
     except (WebSocketDisconnect, RuntimeError):
         logger.info("Conexao fechada antes de entregar a resposta")
     finally:
@@ -400,7 +413,12 @@ async def chat_websocket(websocket: WebSocket, token: str | None = Query(default
             atendimento.cancel()
 
 
-app.mount("/", StaticFiles(directory=DIRETORIO_FRONTEND, html=True), name="frontend")
+@app.get("/sw.js", include_in_schema=False)
+def service_worker() -> Response:
+    return Response(tela_offline.montar(DIRETORIO_FRONTEND), media_type="text/javascript", headers=tela_offline.CABECALHOS)
+
+
+app.mount("/", tela_offline.ArquivosDaTela(directory=DIRETORIO_FRONTEND, html=True), name="frontend")
 
 
 if __name__ == "__main__":

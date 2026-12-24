@@ -606,7 +606,8 @@ def test_contexto_entra_no_fim_da_instrucao_ate_no_fallback(monkeypatch):
     monkeypatch.setattr(llm, "_perguntar_fallback", lambda pergunta, instrucao, historico: recebidas.append(instrucao))
 
     llm.perguntar("oi", contexto="CONTEXTO")
-    assert len(recebidas) == 2
+    # Os modelos do Gemini, um por um, e no fim o fallback.
+    assert len(recebidas) == len(llm.modelos.fila(llm.MODELO_PADRAO)) > 2
     assert all(instrucao.endswith("\n\nCONTEXTO") for instrucao in recebidas)
     llm.perguntar("oi")
     assert "CONTEXTO" not in recebidas[-1]
