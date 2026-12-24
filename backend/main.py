@@ -14,7 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from backend import config
-from backend.brain import acoes, briefing, busca_semantica, confirmacao, historico, imagem, llm, tools
+from backend.brain import acoes, briefing, busca_semantica, confirmacao, historico, imagem, llm, opcoes, tools
 from backend.voice import tts
 
 logger = logging.getLogger("kora.servidor")
@@ -43,10 +43,13 @@ class MensagemChat(BaseModel):
     mensagem: str
     # Imagem em base64, sem o prefixo "data:".
     foto: str | None = None
+    # O campo `opcoes` da resposta anterior, se a mensagem for uma das opcoes dela.
+    opcao: dict | None = None
 
 
 class RespostaChat(BaseModel):
     resposta: str
+    opcoes: dict | None = None
 
 
 class RespostaBriefing(BaseModel):
@@ -68,6 +71,8 @@ class Resposta(BaseModel):
     aviso: str | None = None
     # Pedido que espera o "sim" do usuario (ver confirmacao.py).
     confirmacao: dict | None = None
+    # Botoes de resposta: {"itens", "de_terceiros"} (ver opcoes.py).
+    opcoes: dict | None = None
 
 
 def _perguntar_ao_gemini(
@@ -86,7 +91,10 @@ def _perguntar_ao_gemini(
         # So depois da resposta: uma foto que o Gemini recusa nao pode estragar as proximas mensagens.
         imagem.lembrar(foto_nova)
     pedido = confirmacao.concluir_turno(turno)
-    texto = pedido.perguntar_depois_de(resposta.text) if pedido else resposta.text
+    texto, itens = opcoes.ler(resposta)
+    if pedido:
+        # Uma pergunta por vez: so a da confirmacao aparece.
+        texto, itens = pedido.perguntar_depois_de(resposta.text), []
     aviso = None
     if getattr(resposta, "sem_ferramentas", False):
         aviso = AVISO_SEM_FOTO if foto else AVISO_SEM_FERRAMENTAS
@@ -96,18 +104,26 @@ def _perguntar_ao_gemini(
         acoes=acoes.listar(resposta),
         aviso=aviso,
         confirmacao=pedido.para_tela() if pedido else None,
+        opcoes={"itens": itens, "de_terceiros": turno.tem_texto_de_terceiros} if itens else None,
     )
 
 
 def _responder(
-    mensagem: str, escolha: dict | None = None, foto: imagem.Foto | None = None, falada: bool = False
+    mensagem: str,
+    escolha: dict | None = None,
+    opcao: dict | None = None,
+    foto: imagem.Foto | None = None,
+    falada: bool = False,
 ) -> Resposta:
-    """Responde a mensagem e salva os dois turnos. `escolha` e o botao de um pedido de confirmacao."""
+    """Responde a mensagem e salva os dois turnos.
+
+    `escolha` e o botao de um pedido de confirmacao; `opcao`, o de uma resposta sugerida.
+    """
     if foto and not mensagem.strip():
         mensagem = imagem.PERGUNTA_PADRAO
     registro = f"{imagem.MARCA_HISTORICO} {mensagem}" if foto else mensagem
     # Com a marca, "sim" junto de uma foto nova nunca confirma um pedido anterior.
-    decisao = confirmacao.decidir(registro, escolha)
+    decisao = confirmacao.decidir(registro, escolha, opcao)
     if decisao.texto is None:
         resposta = _perguntar_ao_gemini(mensagem, decisao.desconfiar, foto, falada)
     else:
@@ -191,6 +207,7 @@ async def _atender(websocket: WebSocket, dados: dict, falas: dict[str, asyncio.T
                     id_mensagem,
                     dados.get("mensagem", ""),
                     escolha=dados.get("confirmacao"),
+                    opcao=dados.get("opcao"),
                     foto=foto,
                     falada=bool(dados.get("falada")),
                 )
@@ -219,9 +236,10 @@ def health() -> dict:
 def chat(corpo: MensagemChat) -> RespostaChat:
     try:
         foto = imagem.ler(corpo.foto)
-        return RespostaChat(resposta=_responder(corpo.mensagem, foto=foto).texto)
+        resposta = _responder(corpo.mensagem, opcao=corpo.opcao, foto=foto)
     except imagem.FotoInvalida as erro:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(erro)) from erro
+    return RespostaChat(resposta=resposta.texto, opcoes=resposta.opcoes)
 
 
 @app.post("/agente/briefing", response_model=RespostaBriefing, dependencies=[Depends(exigir_token_http)])

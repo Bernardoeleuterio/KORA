@@ -7,7 +7,7 @@ Python automaticamente quando o modelo decide usa-la.
 
 from datetime import datetime, timedelta
 
-from backend.brain import busca_semantica, confirmacao, google_agenda, memoria, obsidian_tool, pedacos
+from backend.brain import busca_semantica, confirmacao, google_agenda, memoria, obsidian_tool, opcoes, pedacos
 
 
 def ler_nota(caminho_relativo: str) -> str:
@@ -250,4 +250,5 @@ FERRAMENTAS = [
     criar_evento_agenda,
     remover_evento_agenda,
     registrar_memoria,
+    opcoes.mostrar_opcoes,
 ]

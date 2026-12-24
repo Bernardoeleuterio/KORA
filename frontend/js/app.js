@@ -63,11 +63,11 @@ let idDoServidor = null;
 let temporizadorReconexao = null;
 let temporizadorPong = null;
 
-// Mensagem ainda sem resposta: {id, mensagem, foto, voz, falada, servidor, criadaEm, confirmacao}.
+// Mensagem ainda sem resposta: {id, mensagem, foto, voz, falada, servidor, criadaEm, confirmacao, opcao}.
 // `servidor` e o processo que a recebeu (null enquanto nao foi enviada);
-// `confirmacao` e o botao tocado em um pedido, se for o caso. Fica tambem no
-// localStorage, para sobreviver ao app fechado; a foto nao cabe la, e so
-// fica anotado (`foto_perdida`) que havia uma.
+// `confirmacao` e o botao tocado em um pedido, e `opcao` marca o toque em um botao
+// de resposta. Fica tambem no localStorage, para sobreviver ao app fechado; a foto
+// nao cabe la, e so fica anotado (`foto_perdida`) que havia uma.
 let pendente = null;
 
 // Conversa por voz: a ultima mensagem foi falada, entao o microfone reabre
@@ -343,6 +343,7 @@ function adicionarResposta(dados) {
     }
 
     if (dados.confirmacao) bolha.appendChild(montarPedido(dados.confirmacao));
+    if (dados.opcoes) bolha.appendChild(montarOpcoes(dados.opcoes));
 
     // Mostra o comeco da resposta; ir direto ao fim esconderia as longas.
     chat.scrollTop = bolha.offsetTop - chat.offsetTop - 12;
@@ -480,9 +481,9 @@ function enviarPendente() {
     }
     pendente.servidor = idDoServidor;
     guardarPendente();
-    const { id, mensagem, voz, falada, confirmacao, foto_perdida } = pendente;
+    const { id, mensagem, voz, falada, confirmacao, opcao, foto_perdida } = pendente;
     const foto = pendente.foto ? fotoEmBase64(pendente.foto) : undefined;
-    socket.send(JSON.stringify({ id, mensagem, foto, foto_perdida, voz, falada, confirmacao }));
+    socket.send(JSON.stringify({ id, mensagem, foto, foto_perdida, voz, falada, confirmacao, opcao }));
 }
 
 function conectar() {
@@ -604,14 +605,19 @@ function novoId() {
     return crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
 
-function enviarMensagem(mensagem, { confirmacao = null, foto = null } = {}) {
+function enviarMensagem(mensagem, { confirmacao = null, opcao = null, foto = null } = {}) {
     if ((!mensagem && !foto) || pendente || tokenRecusado || fotoEmPreparo) return false;
+    const tocouEmBotao = Boolean(confirmacao || opcao);
+    // Tocar em um botao no meio de uma conversa por voz nao encerra a conversa.
+    const continuaPorVoz = mensagemFalada || (tocouEmBotao && conversaPorVoz);
     pararFala();
-    conversaPorVoz = mensagemFalada;
+    conversaPorVoz = continuaPorVoz;
+    // O microfone pode ter reaberto depois da pergunta: sem isso, ouviria algo que ja nao da para enviar.
+    if (tocouEmBotao && reconhecimentoDeVoz) reconhecimentoDeVoz.abort();
     const bolha = adicionarMensagem(mensagem, "usuario");
     if (foto) mostrarFotoNaBolha(bolha, foto);
-    // Qualquer mensagem responde ou descarta o pedido anterior.
-    chat.querySelectorAll(".pedido button").forEach((botao) => (botao.disabled = true));
+    // Qualquer mensagem responde ou descarta o pedido e as opcoes anteriores.
+    chat.querySelectorAll(".pedido button, .opcoes button").forEach((botao) => (botao.disabled = true));
     pendente = {
         id: novoId(),
         mensagem,
@@ -621,6 +627,7 @@ function enviarMensagem(mensagem, { confirmacao = null, foto = null } = {}) {
         servidor: null,
         criadaEm: Date.now(),
         confirmacao,
+        opcao,
     };
     guardarPendente();
     atualizarEntrada();
