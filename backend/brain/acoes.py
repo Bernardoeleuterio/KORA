@@ -41,6 +41,8 @@ def descrever(nome: str, args: dict, resultado: object) -> list[dict]:
         return [_acao("🗂️", f"Listou {args.get('subpasta') or 'as notas'}")]
     if nome == "listar_eventos_agenda":
         return [_acao("📅", "Consultou a agenda")]
+    if nome == "ver_resumo_do_dia":
+        return [_acao("☀️", "Montou o resumo do dia")]
     if nome == "criar_evento_agenda":
         junto = isinstance(resultado, dict) and resultado.get("conflitos")
         return [_acao("📅", f"Criou o evento {args.get('titulo', '')}{', junto com outro compromisso' if junto else ''}")]

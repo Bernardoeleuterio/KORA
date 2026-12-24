@@ -25,6 +25,7 @@ from backend.brain import (
     llm,
     opcoes,
     painel,
+    resumo_do_dia,
     tools,
 )
 from backend.voice import tts
@@ -278,6 +279,23 @@ async def _atender(websocket: WebSocket, dados: dict, falas: dict[str, asyncio.T
         falas.pop(id_mensagem, None)
 
 
+async def _falar_resumo(websocket: WebSocket, dados: dict, falas: dict[str, asyncio.Task]) -> None:
+    """Manda so a fala do resumo do dia: o texto ja esta no cartao da tela, e nada entra no historico."""
+    id_mensagem = str(dados.get("id") or uuid.uuid4())
+    falas[id_mensagem] = asyncio.current_task()
+    try:
+        texto = await run_in_threadpool(resumo_do_dia.texto_falado)
+        await _enviar_fala(websocket, id_mensagem, texto)
+    except (WebSocketDisconnect, RuntimeError):
+        logger.info("Conexao fechada antes de entregar o resumo do dia")
+    except Exception as erro:
+        logger.warning("Falha ao montar a fala do resumo (%s)", type(erro).__name__)
+        await websocket.send_json({"tipo": "aviso", "mensagem": AVISO_SEM_VOZ})
+        await websocket.send_json({"tipo": "fala", "id": id_mensagem, "ordem": 0, "fim": True, "texto": "", "audio": ""})
+    finally:
+        falas.pop(id_mensagem, None)
+
+
 @app.get("/health")
 def health() -> dict:
     return {"status": "ok"}
@@ -297,6 +315,12 @@ def chat(corpo: MensagemChat) -> RespostaChat:
 def dados_do_painel() -> dict:
     """Agenda de hoje, pastas do Vault e notas recentes, para os paineis em volta da conversa."""
     return painel.montar()
+
+
+@app.get("/resumo-do-dia", dependencies=[Depends(exigir_token_http)])
+def resumo_de_hoje() -> dict:
+    """Compromissos, pendencias e clima de hoje, para o cartao da tela. So le: nao grava no Vault nem chama o Gemini."""
+    return resumo_do_dia.montar()
 
 
 @app.post("/agente/briefing", response_model=RespostaBriefing, dependencies=[Depends(exigir_token_http)])
@@ -346,7 +370,8 @@ async def chat_websocket(websocket: WebSocket, token: str | None = Query(default
                 if fala := falas.get(str(dados.get("id"))):
                     fala.cancel()
                 continue
-            atendimento = asyncio.create_task(_atender(websocket, dados, falas))
+            atender = _falar_resumo if dados.get("tipo") == "ouvir_resumo" else _atender
+            atendimento = asyncio.create_task(atender(websocket, dados, falas))
             atendimentos.add(atendimento)
             atendimento.add_done_callback(atendimentos.discard)
     except WebSocketDisconnect:

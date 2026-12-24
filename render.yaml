@@ -18,5 +18,9 @@ services:
         value: /app/vault
       - key: KORA_ACCESS_TOKEN
         sync: false
+      - key: KORA_CLIMA_LATITUDE
+        sync: false
+      - key: KORA_CLIMA_LONGITUDE
+        sync: false
       - key: VAULT_PASTAS_BLOQUEADAS
         value: Pessoal
