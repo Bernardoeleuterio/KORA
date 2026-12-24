@@ -1,3 +1,5 @@
+import asyncio
+import base64
 import threading
 from collections import OrderedDict
 
@@ -199,47 +201,217 @@ def test_websocket_reenvio_apos_queda_nao_repete_a_acao(monkeypatch):
     assert chamadas == ["crie o evento"]
 
 
-def test_websocket_envia_audio_quando_voz_e_pedida(monkeypatch):
-    _fake_perguntar(monkeypatch, "Ola mundo")
-    chamadas_tts = []
+FRASES = [
+    "Esta é a primeira frase da resposta de teste.",
+    "Esta é a segunda frase da resposta de teste.",
+    "Esta é a terceira frase da resposta de teste.",
+    "Esta é a quarta frase da resposta de teste.",
+]
 
-    async def fake_sintetizar(texto):
-        chamadas_tts.append(texto)
-        return b"audio-fake"
 
-    monkeypatch.setattr(main.tts, "sintetizar", fake_sintetizar)
+def _pedaco(ordem, audio, fim=False, id_mensagem="m1"):
+    return {
+        "tipo": "fala",
+        "id": id_mensagem,
+        "ordem": ordem,
+        "fim": fim,
+        "audio": base64.b64encode(audio.encode()).decode(),
+    }
+
+
+def test_websocket_envia_a_fala_frase_por_frase(monkeypatch):
+    _fake_perguntar(monkeypatch, " ".join(FRASES[:2]))
+
+    async def fake_sintetizar_frase(frase):
+        return frase.encode()
+
+    monkeypatch.setattr(main.tts, "sintetizar_frase", fake_sintetizar_frase)
 
     with TestClient(main.app).websocket_connect("/ws") as websocket:
         websocket.receive_json()
-        assert _conversar(websocket, voz=True)["texto"] == "Ola mundo"
-        assert websocket.receive_bytes() == b"audio-fake"
+        assert _conversar(websocket, id="m1", voz=True)["texto"] == " ".join(FRASES[:2])
+        assert websocket.receive_json() == _pedaco(0, FRASES[0])
+        assert websocket.receive_json() == _pedaco(1, FRASES[1], fim=True)
 
-    assert chamadas_tts == ["Ola mundo"]
+
+class FakeWebSocket:
+    def __init__(self):
+        self.enviadas = []
+
+    async def send_json(self, mensagem):
+        self.enviadas.append(mensagem)
+
+
+def test_fala_vai_em_ordem_e_com_no_maximo_duas_frases_simultaneas(monkeypatch):
+    websocket = FakeWebSocket()
+    em_andamento = set()
+    maximo = 0
+    prontas = []
+
+    async def fake_sintetizar_frase(frase):
+        nonlocal maximo
+        em_andamento.add(frase)
+        maximo = max(maximo, len(em_andamento))
+        # A primeira so termina depois de todas as outras.
+        while frase == FRASES[0] and len(prontas) < len(FRASES) - 1:
+            await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        em_andamento.remove(frase)
+        prontas.append(frase)
+        return frase.encode()
+
+    monkeypatch.setattr(main.tts, "sintetizar_frase", fake_sintetizar_frase)
+
+    asyncio.run(main._enviar_fala(websocket, "m1", " ".join(FRASES)))
+
+    assert prontas[-1] == FRASES[0]
+    assert maximo == 2
+    assert websocket.enviadas == [_pedaco(i, frase, fim=i == 3) for i, frase in enumerate(FRASES)]
+
+
+def test_fala_que_falha_no_meio_avisa_uma_vez_e_encerra(monkeypatch):
+    websocket = FakeWebSocket()
+
+    async def fake_sintetizar_frase(frase):
+        if frase != FRASES[0]:
+            raise RuntimeError("403, url='wss://servico/interno'")
+        return frase.encode()
+
+    monkeypatch.setattr(main.tts, "sintetizar_frase", fake_sintetizar_frase)
+
+    async def cenario():
+        excecoes = []
+        asyncio.get_running_loop().set_exception_handler(lambda _, contexto: excecoes.append(contexto))
+        await main._enviar_fala(websocket, "m1", " ".join(FRASES))
+        assert asyncio.all_tasks() == {asyncio.current_task()}
+        return excecoes
+
+    assert asyncio.run(cenario()) == []
+    assert websocket.enviadas == [
+        _pedaco(0, FRASES[0]),
+        {"tipo": "aviso", "mensagem": main.AVISO_SEM_VOZ},
+        _pedaco(1, "", fim=True),
+    ]
+
+
+@pytest.fixture
+def segunda_frase_presa(monkeypatch):
+    """A primeira frase sai na hora e as outras nunca terminam. Devolve (iniciadas, canceladas, tudo_cancelado)."""
+    _fake_perguntar(monkeypatch, " ".join(FRASES))
+    iniciadas, canceladas, tudo_cancelado = [], [], threading.Event()
+
+    async def fake_sintetizar_frase(frase):
+        iniciadas.append(frase)
+        if frase == FRASES[0]:
+            return frase.encode()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            canceladas.append(frase)
+            if len(canceladas) == 2:
+                tudo_cancelado.set()
+            raise
+
+    monkeypatch.setattr(main.tts, "sintetizar_frase", fake_sintetizar_frase)
+    return iniciadas, canceladas, tudo_cancelado
+
+
+def test_websocket_calar_cancela_o_que_falta_da_fala(monkeypatch, segunda_frase_presa):
+    iniciadas, canceladas, tudo_cancelado = segunda_frase_presa
+
+    with TestClient(main.app).websocket_connect("/ws") as websocket:
+        websocket.receive_json()
+        _conversar(websocket, id="m1", voz=True)
+        assert websocket.receive_json() == _pedaco(0, FRASES[0])
+
+        websocket.send_json({"tipo": "calar", "id": "outra"})
+        websocket.send_json({"tipo": "ping"})
+        assert websocket.receive_json() == {"tipo": "pong"}
+        assert canceladas == []
+
+        websocket.send_json({"tipo": "calar", "id": "m1"})
+        assert tudo_cancelado.wait(10)
+        # A conexao continua valendo e nada mais chega da fala calada.
+        _fake_perguntar(monkeypatch, "tudo bem")
+        assert _conversar(websocket, "oi de novo")["texto"] == "tudo bem"
+
+    assert iniciadas == FRASES[:3]
+    assert sorted(canceladas) == sorted(FRASES[1:3])
+
+
+def test_websocket_calar_antes_da_resposta_nao_perde_a_resposta(monkeypatch):
+    liberar = threading.Event()
+
+    def fake_perguntar(mensagem, tools=None, historico=None):
+        assert liberar.wait(10)
+        return FakeResponse("Evento criado")
+
+    monkeypatch.setattr(main.llm, "perguntar", fake_perguntar)
+
+    with TestClient(main.app).websocket_connect("/ws") as websocket:
+        websocket.receive_json()
+        websocket.send_json({"id": "m1", "mensagem": "crie o evento"})
+        websocket.send_json({"tipo": "calar", "id": "m1"})
+        websocket.send_json({"tipo": "ping"})
+        assert websocket.receive_json() == {"tipo": "pong"}
+        liberar.set()
+        assert websocket.receive_json()["texto"] == "Evento criado"
+
+
+def test_websocket_queda_da_conexao_cancela_a_fala(segunda_frase_presa):
+    iniciadas, canceladas, tudo_cancelado = segunda_frase_presa
+
+    with TestClient(main.app).websocket_connect("/ws") as websocket:
+        websocket.receive_json()
+        _conversar(websocket, id="m1", voz=True)
+        assert websocket.receive_json() == _pedaco(0, FRASES[0])
+
+    assert tudo_cancelado.wait(10)
+    assert iniciadas == FRASES[:3]
+
+
+def test_websocket_so_pede_resposta_curta_quando_a_pergunta_foi_falada(monkeypatch):
+    chamadas = []
+
+    def fake_perguntar(mensagem, tools=None, historico=None, **extras):
+        chamadas.append((mensagem, extras))
+        return FakeResponse("ok")
+
+    monkeypatch.setattr(main.llm, "perguntar", fake_perguntar)
+
+    cliente = TestClient(main.app)
+    with cliente.websocket_connect("/ws") as websocket:
+        websocket.receive_json()
+        _conversar(websocket, "por voz", falada=True)
+        _conversar(websocket, "digitada", falada=False)
+        _conversar(websocket, "tela antiga")
+    cliente.post("/chat", json={"mensagem": "pelo chat"})
+
+    assert chamadas == [("por voz", {"falada": True}), ("digitada", {}), ("tela antiga", {}), ("pelo chat", {})]
 
 
 def test_websocket_falha_na_voz_nao_perde_a_resposta_nem_mostra_erro_tecnico(monkeypatch):
     _fake_perguntar(monkeypatch, "Ola")
 
-    async def fake_sintetizar(texto):
+    async def fake_sintetizar_frase(frase):
         raise RuntimeError("403, url='wss://servico/interno'")
 
-    monkeypatch.setattr(main.tts, "sintetizar", fake_sintetizar)
+    monkeypatch.setattr(main.tts, "sintetizar_frase", fake_sintetizar_frase)
 
     with TestClient(main.app).websocket_connect("/ws") as websocket:
         websocket.receive_json()
-        assert _conversar(websocket, voz=True)["texto"] == "Ola"
-        aviso = websocket.receive_json()
-
-    assert aviso == {"tipo": "aviso", "mensagem": "Não consegui gerar a voz desta resposta."}
+        assert _conversar(websocket, id="m1", voz=True)["texto"] == "Ola"
+        assert websocket.receive_json() == {"tipo": "aviso", "mensagem": "Não consegui gerar a voz desta resposta."}
+        assert websocket.receive_json() == _pedaco(0, "", fim=True)
 
 
 def test_websocket_nao_sintetiza_audio_sem_pedido_de_voz(monkeypatch):
     _fake_perguntar(monkeypatch, "Ola")
 
-    async def tts_nao_deveria_ser_chamado(texto):
-        raise AssertionError("tts.sintetizar nao deveria ser chamado quando voz nao foi pedida")
+    async def tts_nao_deveria_ser_chamado(frase):
+        raise AssertionError("tts.sintetizar_frase nao deveria ser chamado quando voz nao foi pedida")
 
-    monkeypatch.setattr(main.tts, "sintetizar", tts_nao_deveria_ser_chamado)
+    monkeypatch.setattr(main.tts, "sintetizar_frase", tts_nao_deveria_ser_chamado)
 
     with TestClient(main.app).websocket_connect("/ws") as websocket:
         websocket.receive_json()
@@ -303,8 +475,6 @@ def test_agente_briefing_com_token_correto_gera_e_retorna_o_briefing(monkeypatch
 
 
 def test_agente_briefing_com_voz_inclui_audio_em_base64(monkeypatch):
-    import base64
-
     monkeypatch.setattr(main.briefing, "gerar_briefing", lambda: "briefing de teste")
 
     chamadas_tts = []

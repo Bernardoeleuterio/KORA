@@ -33,6 +33,12 @@ INSTRUCAO_SISTEMA_PADRAO = (
     "A tela mostra Markdown, blocos de codigo e diagramas (bloco ```mermaid, so quando pedirem um diagrama)."
 )
 
+INSTRUCAO_FALADA = (
+    "Esta pergunta foi falada e a resposta sera ouvida: comece direto pela resposta e use poucas frases curtas, "
+    "sem tabelas, codigo nem listas longas. Se houver mais a dizer, ofereca os detalhes no fim. "
+    "Se o usuario pedir uma explicacao detalhada, explique por completo, em texto corrido."
+)
+
 DIAS_DA_SEMANA = (
     "segunda-feira",
     "terca-feira",
@@ -148,11 +154,14 @@ def _data_e_hora() -> str:
     return f"Agora: {DIAS_DA_SEMANA[agora.weekday()]}, {agora:%Y-%m-%d %H:%M} (horario de Brasilia, UTC-03:00)."
 
 
-def _resolver_instrucao(system_instruction: str | None, pode_registrar: bool) -> str | None:
+def _resolver_instrucao(system_instruction: str | None, pode_registrar: bool, falada: bool = False) -> str | None:
     """Inclui a data atual e a memoria sobre o usuario na instrucao padrao; instrucoes proprias (ex: briefing) ficam como estao."""
     if system_instruction != INSTRUCAO_SISTEMA_PADRAO:
         return system_instruction
-    return memoria.instrucao_com_memoria(f"{system_instruction}\n\n{_data_e_hora()}", pode_registrar)
+    instrucao = f"{system_instruction}\n\n{_data_e_hora()}"
+    if falada:
+        instrucao += f"\n\n{INSTRUCAO_FALADA}"
+    return memoria.instrucao_com_memoria(instrucao, pode_registrar)
 
 
 def _montar_conteudo_gemini(pergunta: str, historico: list[dict] | None) -> list[types.Content]:
@@ -222,12 +231,15 @@ def perguntar(
     model: str = MODELO_PADRAO,
     historico: list[dict] | None = None,
     foto: imagem.Foto | None = None,
+    falada: bool = False,
 ) -> types.GenerateContentResponse:
     """Envia uma pergunta ao Gemini (com Function Calling/Tools opcional) e retorna a resposta.
 
     `historico`, se informado, e uma lista de turnos anteriores (formato
     `{"papel": "usuario"|"kora", "conteudo": str}`, ver backend/brain/historico.py)
     incluida antes de `pergunta`, para o modelo manter contexto entre sessoes.
+
+    `falada` pede uma resposta curta, boa de ouvir (vale para a instrucao padrao).
 
     Se a cota do Gemini estiver esgotada (HTTP 429), cai automaticamente para
     o fallback (`MODELO_FALLBACK`, via OpenRouter). O fallback nao suporta
@@ -241,7 +253,7 @@ def perguntar(
 
     client = _get_client()
     cfg = types.GenerateContentConfig(
-        tools=tools, system_instruction=_resolver_instrucao(system_instruction, pode_registrar=bool(tools))
+        tools=tools, system_instruction=_resolver_instrucao(system_instruction, bool(tools), falada)
     )
     conteudo = _montar_conteudo_gemini(pergunta, historico)
     if foto:
@@ -268,7 +280,7 @@ def perguntar(
                 MODELO_FALLBACK,
             )
         logger.warning("Gemini indisponivel (cota excedida); usando fallback %s", MODELO_FALLBACK)
-        instrucao = _resolver_instrucao(system_instruction, pode_registrar=False)
+        instrucao = _resolver_instrucao(system_instruction, False, falada)
         if foto:
             instrucao = "\n\n".join(filter(None, [instrucao, imagem.INSTRUCAO_SEM_VER_A_FOTO]))
         return _perguntar_fallback(pergunta, instrucao, historico)
