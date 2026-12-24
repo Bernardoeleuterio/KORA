@@ -10,7 +10,6 @@ from pathlib import Path
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Response, WebSocket, WebSocketDisconnect, status
 from fastapi.concurrency import run_in_threadpool
-from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from backend import config, tela_offline
@@ -373,7 +372,7 @@ def service_worker() -> Response:
     return Response(tela_offline.montar(DIRETORIO_FRONTEND), media_type="text/javascript", headers=tela_offline.CABECALHOS)
 
 
-app.mount("/", StaticFiles(directory=DIRETORIO_FRONTEND, html=True), name="frontend")
+app.mount("/", tela_offline.ArquivosDaTela(directory=DIRETORIO_FRONTEND, html=True), name="frontend")
 
 
 if __name__ == "__main__":

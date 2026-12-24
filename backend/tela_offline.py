@@ -10,8 +10,18 @@ import hashlib
 import json
 from pathlib import Path
 
-# O navegador precisa ver a versao nova assim que ela for publicada.
+from fastapi.staticfiles import StaticFiles
+
+# O navegador guarda, mas confere com o servidor antes de usar. Sem isso, ele supoe que um
+# arquivo antigo continua valendo e mostra a tela velha depois de uma publicacao.
 CABECALHOS = {"Cache-Control": "no-cache"}
+
+
+class ArquivosDaTela(StaticFiles):
+    def file_response(self, *args, **kwargs):
+        resposta = super().file_response(*args, **kwargs)
+        resposta.headers.update(CABECALHOS)
+        return resposta
 
 
 def _arquivos(pasta: Path) -> list[Path]:

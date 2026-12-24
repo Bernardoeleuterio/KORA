@@ -38,3 +38,12 @@ def test_versao_muda_quando_qualquer_arquivo_da_tela_muda(tmp_path):
     assert _arquivos(antes) == ["/", "/js/app.js"]
     (tmp_path / "js" / "app.js").write_text("2", encoding="utf-8")
     assert montar(tmp_path) != antes
+
+
+def test_navegador_sempre_confere_se_o_arquivo_mudou():
+    cliente = TestClient(main.app)
+    for endereco in ("/", "/js/app.js", "/css/styles.css"):
+        inteiro = cliente.get(endereco)
+        assert inteiro.headers["cache-control"] == "no-cache"
+        igual = cliente.get(endereco, headers={"If-None-Match": inteiro.headers["etag"]})
+        assert (igual.status_code, igual.headers["cache-control"]) == (304, "no-cache")
