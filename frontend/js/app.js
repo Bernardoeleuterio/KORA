@@ -440,7 +440,9 @@ function mostrarStatus(texto) {
 
 function mostrarDesconexao() {
     const reconectando = idDoServidor ? "Reconectando…" : "Acordando a KORA…";
-    mostrarStatus(semRede ? "Sem internet" : reconectando);
+    // Com a conversa aberta no celular, este e o unico lugar que explica a espera.
+    const semInternet = pendente ? "Sem internet: envio quando voltar" : "Sem internet";
+    mostrarStatus(semRede ? semInternet : reconectando);
     atualizarOrbe();
 }
 
@@ -707,7 +709,8 @@ function enviarMensagem(mensagem, { confirmacao = null, opcao = null, foto = nul
     guardarPendente();
     atualizarEntrada();
     atualizarOrbe();
-    enviarPendente();
+    if (conectado) enviarPendente();
+    else mostrarDesconexao();
     return true;
 }
 
