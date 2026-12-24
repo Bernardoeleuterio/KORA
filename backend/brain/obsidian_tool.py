@@ -9,6 +9,11 @@ import git
 from backend import config
 
 
+# Todo commit da KORA sai com este autor, tambem quando ela roda no computador do
+# usuario: e assim que desfazer.py separa o que ela gravou do que ele escreveu.
+AUTOR_KORA = git.Actor("KORA", "kora@localhost")
+
+
 class VaultError(Exception):
     """Erro de configuracao ou tentativa de acesso fora do Vault."""
 
@@ -22,7 +27,9 @@ def _get_vault_root(vault_path: str | None = None) -> Path:
 
 def _pasta_bloqueada(relative_path: str) -> bool:
     partes = Path(relative_path.replace("\\", "/")).parts
-    return bool(partes) and partes[0] in config.VAULT_PASTAS_BLOQUEADAS
+    # Sem diferenciar maiusculas: no Windows, "pessoal" abre a pasta "Pessoal".
+    bloqueadas = {pasta.casefold() for pasta in config.VAULT_PASTAS_BLOQUEADAS}
+    return bool(partes) and partes[0].casefold() in bloqueadas
 
 
 def _resolve_path(relative_path: str, vault_path: str | None = None) -> tuple[Path, Path]:
@@ -32,6 +39,9 @@ def _resolve_path(relative_path: str, vault_path: str | None = None) -> tuple[Pa
     target = (root / relative_path.replace("\\", "/")).resolve()
     if target != root and root not in target.parents:
         raise VaultError(f"Caminho fora do Vault: {relative_path}")
+    # De novo, com o caminho ja resolvido: "Projetos/../Pessoal/x.md" comeca em uma pasta liberada.
+    if _pasta_bloqueada(target.relative_to(root).as_posix()):
+        raise VaultError(f"Pasta bloqueada para o assistente: {relative_path}")
     return root, target
 
 
@@ -115,7 +125,7 @@ def _git_pull_rebase(root: Path) -> None:
 def _git_commit_and_push(root: Path, target: Path, message: str) -> None:
     repo = git.Repo(root)
     repo.index.add([str(target)])
-    repo.index.commit(message)
+    repo.index.commit(message, author=AUTOR_KORA)
     repo.remotes.origin.push()
 
 

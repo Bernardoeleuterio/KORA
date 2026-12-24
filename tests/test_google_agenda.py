@@ -1,3 +1,4 @@
+from collections import deque
 from datetime import datetime
 
 import pytest
@@ -25,6 +26,9 @@ class FakeEventos:
     def insert(self, calendarId, body):
         self.chamadas_insert.append((calendarId, body))
         return FakeEventosExecutor({"id": "evt123", "summary": body["summary"], "start": body["start"], "end": body["end"]})
+
+    def get(self, calendarId, eventId):
+        return FakeEventosExecutor({"id": eventId, "summary": "Dentista"})
 
     def delete(self, calendarId, eventId):
         self.chamadas_delete.append((calendarId, eventId))
@@ -199,14 +203,28 @@ def test_criar_evento_envia_corpo_correto_e_retorna_evento_criado(monkeypatch):
     assert resultado["titulo"] == "Dentista"
 
 
-def test_remover_evento_chama_delete_com_id_correto(monkeypatch):
+def test_remover_evento_chama_delete_com_id_correto_e_guarda_o_evento_para_desfazer(monkeypatch):
     _configurar_credenciais(monkeypatch)
+    monkeypatch.setattr(google_agenda, "mudancas", deque())
     eventos_fake = FakeEventos()
     monkeypatch.setattr(google_agenda, "_servico", lambda: FakeServico(eventos_fake))
 
     google_agenda.remover_evento("evt123")
 
     assert eventos_fake.chamadas_delete == [("primary", "evt123")]
+    [mudanca] = google_agenda.mudancas
+    assert (mudanca["antes"], mudanca["depois"]) == ({"id": "evt123", "summary": "Dentista"}, None)
+
+
+def test_remover_evento_que_o_google_recusa_apagar_nao_fica_anotado(monkeypatch):
+    eventos_fake = FakeEventos()
+    eventos_fake.delete = lambda **_: (_ for _ in ()).throw(RuntimeError("recusado"))
+    monkeypatch.setattr(google_agenda, "_servico", lambda: FakeServico(eventos_fake))
+    monkeypatch.setattr(google_agenda, "mudancas", deque())
+
+    with pytest.raises(RuntimeError):
+        google_agenda.remover_evento("evt123")
+    assert not google_agenda.mudancas
 
 
 def test_criar_evento_sem_credenciais_configuradas(monkeypatch):

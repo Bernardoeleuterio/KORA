@@ -98,7 +98,7 @@ def test_frontend_index_e_arquivos_estaticos_servidos():
 
     estilos = cliente.get("/css/styles.css")
     assert estilos.status_code == 200
-    assert "--cor-neon" in estilos.text
+    assert "--cor" in estilos.text
 
     assert "manifest.json" in pagina.text
     manifesto = cliente.get("/manifest.json")

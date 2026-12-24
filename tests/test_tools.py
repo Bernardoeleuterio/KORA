@@ -202,4 +202,6 @@ def test_ferramentas_registra_todas_as_funcoes():
         tools.remover_evento_agenda,
         tools.registrar_memoria,
         tools.opcoes.mostrar_opcoes,
+        tools.ver_ultimas_mudancas,
+        tools.desfazer_ultima_mudanca,
     ]
