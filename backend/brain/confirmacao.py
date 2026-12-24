@@ -241,11 +241,11 @@ def _resumir(acoes: list[Acao], maximo: int = MAX_ACOES_NA_PERGUNTA) -> str:
 
 
 def _normalizar(texto: str) -> str:
-    """Tira acentos, pontuacao simples e o nome da KORA. O resto ("?", emoji) fica, e ai a frase nao confirma."""
+    """Tira acentos, pontuacao simples e o nome dela. O resto ("?", emoji) fica, e ai a frase nao confirma."""
     decomposto = unicodedata.normalize("NFD", texto.casefold())
     sem_acentos = "".join(letra for letra in decomposto if not unicodedata.combining(letra))
     palavras = re.sub(r"[.,;:!…]", " ", sem_acentos).split()
-    return " ".join(palavra for palavra in palavras if palavra != "kora")
+    return " ".join(palavra for palavra in palavras if palavra not in ("kora", "cora"))  # "Cora" vem da fala
 
 
 def decidir(mensagem: str, escolha: dict | None = None, opcao: dict | None = None) -> Decisao:
