@@ -1,13 +1,16 @@
-fastapi
-uvicorn[standard]
-websockets
-python-dotenv
-google-genai
-openai
-edge-tts>=7.4.2
-GitPython
-psutil
-google-auth
-google-auth-oauthlib
-google-api-python-client
-pytest
+# Versoes fixas: sem isso, cada build no Render instala as mais novas, que podem
+# quebrar a KORA (o google-genai 3 deixou de trazer o httpx). Ao subir uma versao, rode os testes.
+fastapi==0.141.1
+uvicorn[standard]==0.52.0
+websockets==16.1.1
+python-dotenv==1.2.2
+google-genai==2.15.0
+httpx==0.28.1
+openai==2.51.0
+edge-tts==7.4.2
+GitPython==3.1.57
+psutil==7.2.2
+google-auth==2.56.2
+google-auth-oauthlib==1.4.0
+google-api-python-client==2.198.0
+pytest==9.1.1
