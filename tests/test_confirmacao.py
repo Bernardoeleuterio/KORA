@@ -163,7 +163,7 @@ def test_proximo_turno_comeca_limpo(monkeypatch, mundo):
     assert mundo.feito == [("criar", "Consulta")]
 
 
-@pytest.mark.parametrize("frase", ["sim", "Sim.", "Pode fazer, KORA!", "CONFIRMO", "Claro", "faça"])
+@pytest.mark.parametrize("frase", ["sim", "Sim.", "Pode fazer, KORA!", "Sim, Cora", "CONFIRMO", "Claro", "faça"])
 def test_sim_executa_o_que_foi_guardado_sem_o_modelo(monkeypatch, mundo, frase):
     pedido = _pedir(monkeypatch, mundo, SALVAR_NOTA)
     assert pedido.texto.endswith("preciso da sua confirmação para criar a nota “Contas”. Posso fazer?")

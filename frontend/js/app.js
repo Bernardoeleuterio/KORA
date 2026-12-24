@@ -125,11 +125,24 @@ function liberarAudio() {
     audio.play().catch(() => {});
 }
 
+// Durante a conversa por voz ela sempre fala, sem mexer no modo silencioso escolhido.
+function vaiFalar() {
+    return vozAtiva || conversa.ativa;
+}
+
 function atualizarOrbe() {
+    conversa.sincronizar();
     const falando = fala !== null && fala.comecou;
-    const estado = falando ? "falando" : escutando ? "ouvindo" : pendente ? "pensando" : "ocioso";
+    const ouvindo = escutando || conversa.escuta === "ouvindo";
+    const estado = falando
+        ? "falando"
+        : ouvindo
+          ? "ouvindo"
+          : pendente || (conversa.ativa && fala)
+            ? "pensando"
+            : "ocioso";
     const podeFalar = reconhecimentoDeVoz !== null && !microfoneBloqueadoPermanentemente && !tokenRecusado;
-    const acao = { falando: "Interromper a fala", ouvindo: "Parar de ouvir", pensando: "KORA pensando" }[estado];
+    const acao = { falando: "Interromper a fala", ouvindo: conversa.ativa ? "KORA ouvindo" : "Parar de ouvir", pensando: "KORA pensando" }[estado];
     orbe.setEstado(estado);
     // As cores, os textos e os icones da pagina seguem este atributo.
     document.documentElement.dataset.estado = estado;
@@ -139,8 +152,9 @@ function atualizarOrbe() {
         falando: fala && fala.frase,
         ouvindo: "Pode falar",
         pensando: conectado ? "Só um instante" : "Assim que eu acordar, respondo",
-        ocioso: podeFalar ? "Toque no centro ou no microfone para falar" : "Escreva aqui embaixo para conversar",
+        ocioso: conversa.ativa ? "" : podeFalar ? "Toque no centro ou no microfone para falar" : "Escreva aqui embaixo para conversar",
     }[estado];
+    conversa.desenhar();
 }
 
 function calar(id) {
@@ -172,7 +186,7 @@ function tocarProximaFrase() {
         if (!fala.completa) return;
         const { comecou } = fala;
         pararFala();
-        if (comecou && conversaPorVoz && vozAtiva && !document.hidden) abrirMicrofone();
+        if (comecou && conversaPorVoz && vozAtiva && !conversa.ativa && !document.hidden) abrirMicrofone();
         return;
     }
     const atual = fala;
@@ -186,6 +200,9 @@ function tocarProximaFrase() {
         // pause() durante o inicio tambem rejeita; so interessa se ainda e a fala atual.
         if (fala !== atual) return;
         console.error("Falha ao reproduzir audio:", erro);
+        if (erro.name === "NotAllowedError") {
+            adicionarMensagem("O navegador bloqueou o som. Toque na tela uma vez para liberar a minha voz.", "sistema");
+        }
         pararFala();
     });
     atualizarOrbe();
@@ -208,7 +225,7 @@ audio.addEventListener("error", () => {
 // O nucleo faz o que da para fazer agora: interromper a fala, parar de ouvir ou abrir o microfone.
 function tocarNoNucleo() {
     if (fala && fala.comecou) pararFala();
-    else alternarMicrofone();
+    else if (!conversa.ativa) alternarMicrofone();
 }
 
 canvasOrbe.addEventListener("click", tocarNoNucleo);
@@ -227,6 +244,52 @@ const ClasseReconhecimentoDeVoz = window.SpeechRecognition || window.webkitSpeec
 let reconhecimentoDeVoz = null;
 let escutando = false;
 let microfoneBloqueadoPermanentemente = false;
+
+// Conversa por voz continua e "Ei, Cora" (ver conversa.js e ligacao.js).
+const conversa = montarLigacao(
+    {
+        estado: () => ({
+            falando: fala !== null && fala.comecou,
+            falaACaminho: fala !== null && !fala.tocando,
+            frase: fala ? fala.frase : "",
+            pendente: pendente !== null,
+            bloqueado: microfoneBloqueadoPermanentemente || tokenRecusado,
+            pedidoAberto: chat.querySelector(".pedido button:enabled") !== null,
+        }),
+        enviar: enviarFalada,
+        pararFala,
+        prepararSom: liberarAudio,
+        permissaoNegada: bloquearMicrofone,
+        mudou: atualizarOrbe,
+        encerrou: () => (conversaPorVoz = false),
+    },
+    ClasseReconhecimentoDeVoz
+);
+
+function enviarFalada(texto) {
+    mensagemFalada = true;
+    const enviada = enviarMensagem(texto, { foto: fotoEscolhida });
+    mensagemFalada = false;
+    if (enviada) removerFoto();
+    // Ex: a foto ainda esta sendo preparada. O que ele falou nao se perde.
+    else if (!campoMensagem.value) campoMensagem.value = texto;
+}
+
+function bloquearMicrofone() {
+    // A permissao nao muda sozinha sem uma nova tentativa — desabilita
+    // o botao em vez de deixar o usuario repetir o mesmo erro a cada
+    // clique. O aviso de mudanca da permissao (abaixo) volta a habilitar
+    // automaticamente assim que o usuario liberar o microfone nas
+    // configuracoes do site, sem precisar recarregar a pagina.
+    microfoneBloqueadoPermanentemente = true;
+    botaoMicrofone.disabled = true;
+    botaoMicrofone.title = "Permissao de microfone negada";
+    adicionarMensagem(
+        "Permissao de microfone negada. Libere o acesso ao microfone nas configuracoes do site " +
+            "(icone de cadeado, ao lado do endereco) — o botao volta a funcionar automaticamente.",
+        "sistema"
+    );
+}
 
 if (ClasseReconhecimentoDeVoz) {
     reconhecimentoDeVoz = new ClasseReconhecimentoDeVoz();
@@ -250,6 +313,7 @@ if (ClasseReconhecimentoDeVoz) {
 
     reconhecimentoDeVoz.addEventListener("end", () => {
         escutando = false;
+        conversa.retomarMicrofone();
         botaoMicrofone.setAttribute("aria-label", "Falar");
         atualizarOrbe();
     });
@@ -258,19 +322,7 @@ if (ClasseReconhecimentoDeVoz) {
         escutando = false;
 
         if (evento.error === "not-allowed" || evento.error === "service-not-allowed") {
-            // A permissao nao muda sozinha sem uma nova tentativa — desabilita
-            // o botao em vez de deixar o usuario repetir o mesmo erro a cada
-            // clique. reativarMicrofoneSePermitido() (abaixo) volta a habilitar
-            // automaticamente assim que o usuario liberar o microfone nas
-            // configuracoes do site, sem precisar recarregar a pagina.
-            microfoneBloqueadoPermanentemente = true;
-            botaoMicrofone.disabled = true;
-            botaoMicrofone.title = "Permissao de microfone negada";
-            adicionarMensagem(
-                "Permissao de microfone negada. Libere o acesso ao microfone nas configuracoes do site " +
-                    "(icone de cadeado, ao lado do endereco) — o botao volta a funcionar automaticamente.",
-                "sistema"
-            );
+            bloquearMicrofone();
             return;
         }
 
@@ -313,15 +365,18 @@ function alternarMicrofone() {
 }
 
 function abrirMicrofone() {
-    if (!reconhecimentoDeVoz || escutando || pendente || microfoneBloqueadoPermanentemente) return;
+    if (!reconhecimentoDeVoz || escutando || pendente || microfoneBloqueadoPermanentemente || conversa.ativa) return;
     // Senao o microfone ouviria a propria KORA.
     pararFala();
-    try {
-        reconhecimentoDeVoz.start();
-    } catch (erro) {
-        // O navegador ainda esta encerrando a escuta anterior.
-        console.warn("Microfone ocupado:", erro);
-    }
+    conversa.cederMicrofone(() => {
+        try {
+            reconhecimentoDeVoz.start();
+        } catch (erro) {
+            // O navegador ainda esta encerrando a escuta anterior.
+            console.warn("Microfone ocupado:", erro);
+            conversa.retomarMicrofone();
+        }
+    });
 }
 
 function adicionarMensagem(texto, autor) {
@@ -575,7 +630,7 @@ function receber(conteudo) {
         atualizarOrbe();
     } else if (dados.tipo === "resposta") {
         if (!pendente || dados.id !== pendente.id) return;
-        if (pendente.voz && vozAtiva) {
+        if (pendente.voz && vaiFalar()) {
             fala = { id: dados.id, fila: [], tocando: false, comecou: false, completa: false };
         } else if (pendente.voz) {
             calar(dados.id);
@@ -658,8 +713,8 @@ function enviarMensagem(mensagem, { confirmacao = null, opcao = null, foto = nul
         id: novoId(),
         mensagem,
         foto,
-        voz: vozAtiva,
-        falada: conversaPorVoz,
+        voz: vaiFalar(),
+        falada: conversaPorVoz || conversa.ativa,
         servidor: null,
         criadaEm: Date.now(),
         confirmacao,

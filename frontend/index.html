@@ -21,6 +21,7 @@
     <link rel="stylesheet" href="css/styles.css" />
     <link rel="stylesheet" href="css/foto.css" />
     <link rel="stylesheet" href="css/opcoes.css" />
+    <link rel="stylesheet" href="css/ligacao.css" />
 </head>
 <body>
     <div class="hud">
@@ -76,6 +77,25 @@
         </section>
 
         <footer class="pe">
+            <div class="ligacao" id="ligacao">
+                <button type="button" id="ligacao-botao" class="ligacao-botao">
+                    <svg class="icone" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4" /></svg>
+                    <span id="ligacao-rotulo">Conversar</span>
+                </button>
+                <p class="ligacao-texto">
+                    <strong id="ligacao-situacao" role="status"></strong>
+                    <span id="ligacao-detalhe"></span>
+                </p>
+                <button type="button" id="ligacao-chamado" class="ligacao-chamado" aria-expanded="false" aria-controls="ligacao-opcoes">
+                    <span id="ligacao-chamado-texto">“Ei, Cora”</span>
+                </button>
+                <div id="ligacao-opcoes" class="ligacao-opcoes" hidden>
+                    <label><input type="checkbox" id="chamado-ligado" /> Atender quando eu disser “Ei, Cora”</label>
+                    <p>Só funciona com esta página aberta e na frente. O microfone fica aberto o tempo todo e, no Chrome, quem transforma o som em texto é o serviço de voz do navegador, pela internet.</p>
+                    <p>O que for dito antes de “Ei, Cora” não é enviado à KORA nem guardado por ela. No celular, pode tocar um bip cada vez que o microfone reabre.</p>
+                </div>
+            </div>
+            <p class="sem-conversa" id="sem-conversa" hidden>Este navegador não reconhece voz. Para conversar falando, use o Chrome ou o Edge.</p>
             <div id="previa-foto" class="previa-foto" hidden>
                 <img id="previa-foto-imagem" alt="Foto que será enviada" />
                 <p id="previa-foto-texto" role="status"></p>
@@ -119,6 +139,9 @@
     <script src="js/formatacao.js"></script>
     <script src="js/foto.js"></script>
     <script src="js/opcoes.js"></script>
+    <script src="js/conversa-regras.js"></script>
+    <script src="js/conversa.js"></script>
+    <script src="js/ligacao.js"></script>
     <script src="js/app.js"></script>
 </body>
 </html>

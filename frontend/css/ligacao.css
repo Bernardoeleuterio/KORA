@@ -1,0 +1,141 @@
+/* Conversa por voz: faixa acima do campo de mensagem */
+.ligacao {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 10px;
+}
+
+.ligacao-botao {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    min-height: 44px;
+    padding: 0 16px 0 13px;
+    border: 1px solid var(--cor);
+    border-radius: var(--raio);
+    font-size: 15px;
+}
+
+.ligacao-botao:hover {
+    background: color-mix(in oklab, var(--cor) 28%, transparent);
+}
+
+[data-conversa] .ligacao-botao {
+    background: var(--cor);
+    color: #140606;
+    font-weight: 600;
+}
+
+.ligacao-texto {
+    flex: 1;
+    min-width: 0;
+    font-size: 14px;
+    line-height: 1.35;
+}
+
+.ligacao-texto strong {
+    display: block;
+    font-weight: 600;
+    color: var(--realce);
+}
+
+.ligacao-texto span {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+    color: var(--apagado);
+}
+
+.ligacao-chamado {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 44px;
+    padding: 0 10px;
+    border-radius: var(--raio);
+    font-size: 14px;
+    color: var(--apagado);
+}
+
+.ligacao-chamado:hover {
+    color: var(--texto);
+    background: var(--painel);
+}
+
+.ligacao-chamado::before {
+    content: "";
+    width: 8px;
+    height: 8px;
+    border: 1px solid currentColor;
+    border-radius: 50%;
+}
+
+.ligacao-chamado.escutando {
+    color: var(--realce);
+}
+
+.ligacao-chamado.escutando::before {
+    background: var(--cor);
+    box-shadow: 0 0 10px var(--cor);
+    animation: piscar 1.6s ease-in-out infinite;
+}
+
+.ligacao-opcoes {
+    position: absolute;
+    right: 0;
+    bottom: calc(100% + 8px);
+    z-index: 2;
+    width: min(400px, 100%);
+    padding: 14px 16px;
+    border: 1px solid var(--cor);
+    border-radius: var(--raio);
+    background: var(--fundo);
+}
+
+.ligacao-opcoes label {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 44px;
+    cursor: pointer;
+}
+
+.ligacao-opcoes input {
+    width: 20px;
+    height: 20px;
+    flex: none;
+    accent-color: var(--cor);
+}
+
+.ligacao-opcoes p {
+    margin-top: 8px;
+    font-size: 14px;
+    color: var(--apagado);
+}
+
+.sem-conversa {
+    margin-bottom: 10px;
+    font-size: 14px;
+    color: var(--apagado);
+}
+
+/* Na ligacao, ela sempre fala e o microfone abre sozinho */
+[data-conversa] :is(.botao-mic, .botao-voz) {
+    display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .ligacao-chamado.escutando::before {
+        animation: none;
+    }
+}
+
+/* Entre a fala dela e o microfone abrir, a faixa ja diz o que acontece */
+[data-conversa][data-estado="ocioso"] .estado {
+    visibility: hidden;
+}
