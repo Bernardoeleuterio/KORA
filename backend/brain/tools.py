@@ -455,6 +455,9 @@ def _apagar_rotina(nome: str) -> dict:
     return rotinas.apagar(nome)
 
 
+FERRAMENTAS_DE_ROTINA = (_salvar_rotina.__name__, _apagar_rotina.__name__)
+
+
 def salvar_rotina(nome: str, frases: list[str], passos: list[str]) -> dict:
     """Guarda uma rotina: uma frase do Bernardo que dispara varias acoes. Nao execute os passos agora.
 

@@ -147,6 +147,9 @@ def _perguntar_ao_gemini(
     lembrados = []
     if texto and do_assunto:
         texto, lembrados = lembretes.completar_resposta(texto, do_assunto)
+    if pedido and all(acao.nome in tools.FERRAMENTAS_DE_ROTINA for acao in pedido.acoes):
+        # O modelo costuma dizer que ja salvou; a pergunta conta tudo.
+        texto = ""
     if pedido:
         # Uma pergunta por vez: so a da confirmacao aparece.
         texto, itens = pedido.perguntar_depois_de(texto), []

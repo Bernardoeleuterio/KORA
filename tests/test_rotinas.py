@@ -271,6 +271,7 @@ def test_criar_falando_so_grava_com_o_sim(pasta, modelo):
 
     assert not (pasta / rotinas.NOTA).exists()
     assert rotinas._INSTRUCAO not in modelo.instrucoes[0]
+    assert resposta.texto.startswith("Ainda não fiz nada")
     assert "criar a rotina “Modo estudo”" in resposta.texto
     assert all(passo in resposta.texto for passo in PASSOS)
     assert resposta.acoes == []
