@@ -26,8 +26,9 @@
                 class="hud-botao-voz"
                 title="Modo silencioso (clique para ativar a voz)"
             >🔇</button>
-            <canvas id="orbe" class="hud-orbe"></canvas>
+            <canvas id="orbe" class="hud-orbe" role="button"></canvas>
             <h1 class="hud-titulo">KORA</h1>
+            <p id="status-conexao" class="hud-status" role="status" hidden></p>
         </header>
 
         <main id="chat" class="hud-chat"></main>
@@ -53,6 +54,9 @@
     </div>
 
     <script src="js/visualizer.js"></script>
+    <script src="js/vendor/marked.umd.js"></script>
+    <script src="js/vendor/purify.min.js"></script>
+    <script src="js/formatacao.js"></script>
     <script src="js/app.js"></script>
 </body>
 </html>

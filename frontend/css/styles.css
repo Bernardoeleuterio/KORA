@@ -252,6 +252,104 @@ body {
     }
 }
 
+.hud-status {
+    margin: 0;
+    color: var(--cor-texto-fraco);
+    font-size: 0.85rem;
+}
+
+.hud-orbe-falando {
+    cursor: pointer;
+}
+
+/* O HTML do Markdown ja tem os proprios espacos. */
+.mensagem-kora {
+    white-space: normal;
+}
+
+.mensagem-texto {
+    overflow-wrap: anywhere;
+}
+
+.mensagem-texto > :first-child {
+    margin-top: 0;
+}
+
+.mensagem-texto > :last-child {
+    margin-bottom: 0;
+}
+
+.mensagem-texto :is(h1, h2, h3, h4) {
+    font-size: 1.05rem;
+}
+
+.mensagem-texto a {
+    color: var(--cor-neon);
+}
+
+.bloco-codigo {
+    position: relative;
+    margin: 0.7rem 0;
+}
+
+.bloco-codigo pre {
+    margin: 0;
+    padding: 2.4rem 0.8rem 0.8rem;
+    overflow-x: auto;
+    border-radius: 8px;
+    background: rgba(0, 0, 0, 0.4);
+    font-size: 0.85rem;
+}
+
+.botao-copiar {
+    position: absolute;
+    top: 0.4rem;
+    right: 0.4rem;
+    padding: 0.25rem 0.6rem;
+    border: 1px solid var(--cor-borda);
+    border-radius: 6px;
+    background: transparent;
+    color: var(--cor-texto);
+    cursor: pointer;
+}
+
+.tabela-rolavel,
+.diagrama {
+    overflow-x: auto;
+    margin: 0.7rem 0;
+}
+
+.mensagem-texto :is(th, td) {
+    padding: 0.3rem 0.6rem;
+    border: 1px solid var(--cor-borda);
+    text-align: left;
+}
+
+.mensagem-texto table {
+    border-collapse: collapse;
+}
+
+.aviso {
+    margin: 0.6rem 0 0;
+    color: #ffcf70;
+    font-size: 0.85rem;
+}
+
+.acoes {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.3rem 0.9rem;
+    margin: 0.7rem 0 0;
+    padding: 0;
+    list-style: none;
+    font-size: 0.8rem;
+}
+
+.acao {
+    color: var(--cor-texto-fraco);
+    overflow-wrap: anywhere;
+}
+
 @media (max-width: 480px) {
     body {
         padding: 0.75rem;

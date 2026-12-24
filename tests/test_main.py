@@ -1,3 +1,6 @@
+import threading
+from collections import OrderedDict
+
 import pytest
 from fastapi import status
 from fastapi.testclient import TestClient
@@ -26,6 +29,11 @@ def sem_token_de_acesso_por_padrao(monkeypatch):
 def banco_de_historico_isolado(monkeypatch, tmp_path):
     """Evita que os testes leiam/escrevam no banco de historico real do projeto."""
     monkeypatch.setattr(main.config, "HISTORICO_DB_PATH", str(tmp_path / "teste_historico.db"))
+
+
+@pytest.fixture(autouse=True)
+def sem_respostas_guardadas(monkeypatch):
+    monkeypatch.setattr(main, "_respostas", OrderedDict())
 
 
 def test_health():
@@ -105,7 +113,12 @@ def test_frontend_index_e_arquivos_estaticos_servidos():
     assert icone.headers["content-type"] == "image/png"
 
 
-def test_websocket_responde_com_as_ferramentas_e_avisa_o_fim(monkeypatch):
+def _conversar(websocket, mensagem="oi", **extras):
+    websocket.send_json({"mensagem": mensagem, **extras})
+    return websocket.receive_json()
+
+
+def test_websocket_responde_com_as_ferramentas(monkeypatch):
     chamadas = []
 
     def fake_perguntar(mensagem, tools=None, historico=None):
@@ -114,18 +127,13 @@ def test_websocket_responde_com_as_ferramentas_e_avisa_o_fim(monkeypatch):
 
     monkeypatch.setattr(main.llm, "perguntar", fake_perguntar)
 
-    cliente = TestClient(main.app)
-    with cliente.websocket_connect("/ws") as websocket:
-        websocket.send_json({"mensagem": "oi"})
-        pedaco = websocket.receive_json()
-        fim = websocket.receive_json()
+    with TestClient(main.app).websocket_connect("/ws") as websocket:
+        assert websocket.receive_json() == {"tipo": "ola", "servidor": main.ID_SERVIDOR}
+        resposta = _conversar(websocket, id="m1")
 
     assert chamadas == [("oi", main.tools.FERRAMENTAS, [])]
-    assert pedaco == {"tipo": "pedaco", "texto": "Ola mundo"}
-    assert fim == {"tipo": "fim"}
-
-    turnos_salvos = main.historico.carregar_recentes()
-    assert turnos_salvos == [
+    assert resposta == {"tipo": "resposta", "id": "m1", "texto": "Ola mundo", "acoes": [], "aviso": None}
+    assert main.historico.carregar_recentes() == [
         {"papel": "usuario", "conteudo": "oi"},
         {"papel": "kora", "conteudo": "Ola mundo"},
     ]
@@ -134,11 +142,19 @@ def test_websocket_responde_com_as_ferramentas_e_avisa_o_fim(monkeypatch):
 def test_websocket_resposta_sem_texto_vira_aviso(monkeypatch):
     _fake_perguntar(monkeypatch, None)
 
-    cliente = TestClient(main.app)
-    with cliente.websocket_connect("/ws") as websocket:
-        websocket.send_json({"mensagem": "oi"})
-        assert websocket.receive_json() == {"tipo": "pedaco", "texto": main.RESPOSTA_VAZIA}
-        assert websocket.receive_json() == {"tipo": "fim"}
+    with TestClient(main.app).websocket_connect("/ws") as websocket:
+        websocket.receive_json()
+        assert _conversar(websocket)["texto"] == main.RESPOSTA_VAZIA
+
+
+def test_websocket_avisa_quando_a_resposta_nao_teve_ferramentas(monkeypatch):
+    resposta = FakeResponse("Ola")
+    resposta.sem_ferramentas = True
+    monkeypatch.setattr(main.llm, "perguntar", lambda *args, **kwargs: resposta)
+
+    with TestClient(main.app).websocket_connect("/ws") as websocket:
+        websocket.receive_json()
+        assert _conversar(websocket)["aviso"] == main.AVISO_SEM_FERRAMENTAS
 
 
 def test_websocket_avisa_erro_sem_derrubar_a_conexao(monkeypatch):
@@ -147,20 +163,40 @@ def test_websocket_avisa_erro_sem_derrubar_a_conexao(monkeypatch):
 
     monkeypatch.setattr(main.llm, "perguntar", fake_perguntar_com_erro)
 
-    cliente = TestClient(main.app)
-    with cliente.websocket_connect("/ws") as websocket:
-        websocket.send_json({"mensagem": "oi"})
-        erro = websocket.receive_json()
+    with TestClient(main.app).websocket_connect("/ws") as websocket:
+        websocket.receive_json()
+        assert _conversar(websocket, id="m1") == {"tipo": "erro", "id": "m1", "mensagem": "cota da API excedida"}
 
-        # a conexao continua utilizavel apos o erro
         _fake_perguntar(monkeypatch, "tudo bem agora")
-        websocket.send_json({"mensagem": "oi de novo"})
-        pedaco = websocket.receive_json()
-        fim = websocket.receive_json()
+        assert _conversar(websocket, "oi de novo")["texto"] == "tudo bem agora"
 
-    assert erro == {"tipo": "erro", "mensagem": "cota da API excedida"}
-    assert pedaco == {"tipo": "pedaco", "texto": "tudo bem agora"}
-    assert fim == {"tipo": "fim"}
+
+def test_websocket_reenvio_apos_queda_nao_repete_a_acao(monkeypatch):
+    chamadas = []
+    liberar = threading.Event()
+
+    def fake_perguntar(mensagem, tools=None, historico=None):
+        chamadas.append(mensagem)
+        assert liberar.wait(10)
+        return FakeResponse("Evento criado")
+
+    monkeypatch.setattr(main.llm, "perguntar", fake_perguntar)
+
+    with TestClient(main.app) as cliente:
+        with cliente.websocket_connect("/ws") as websocket:
+            websocket.receive_json()
+            websocket.send_json({"id": "m1", "mensagem": "crie o evento"})
+            websocket.send_json({"tipo": "ping"})
+            # O servidor continua atendendo enquanto a resposta esta a caminho.
+            assert websocket.receive_json() == {"tipo": "pong"}
+
+        with cliente.websocket_connect("/ws") as websocket:
+            websocket.receive_json()
+            websocket.send_json({"id": "m1", "mensagem": "crie o evento"})
+            liberar.set()
+            assert websocket.receive_json()["texto"] == "Evento criado"
+
+    assert chamadas == ["crie o evento"]
 
 
 def test_websocket_envia_audio_quando_voz_e_pedida(monkeypatch):
@@ -173,16 +209,28 @@ def test_websocket_envia_audio_quando_voz_e_pedida(monkeypatch):
 
     monkeypatch.setattr(main.tts, "sintetizar", fake_sintetizar)
 
-    cliente = TestClient(main.app)
-    with cliente.websocket_connect("/ws") as websocket:
-        websocket.send_json({"mensagem": "oi", "voz": True})
+    with TestClient(main.app).websocket_connect("/ws") as websocket:
         websocket.receive_json()
-        fim = websocket.receive_json()
-        audio = websocket.receive_bytes()
+        assert _conversar(websocket, voz=True)["texto"] == "Ola mundo"
+        assert websocket.receive_bytes() == b"audio-fake"
 
-    assert fim == {"tipo": "fim"}
-    assert audio == b"audio-fake"
     assert chamadas_tts == ["Ola mundo"]
+
+
+def test_websocket_falha_na_voz_nao_perde_a_resposta_nem_mostra_erro_tecnico(monkeypatch):
+    _fake_perguntar(monkeypatch, "Ola")
+
+    async def fake_sintetizar(texto):
+        raise RuntimeError("403, url='wss://servico/interno'")
+
+    monkeypatch.setattr(main.tts, "sintetizar", fake_sintetizar)
+
+    with TestClient(main.app).websocket_connect("/ws") as websocket:
+        websocket.receive_json()
+        assert _conversar(websocket, voz=True)["texto"] == "Ola"
+        aviso = websocket.receive_json()
+
+    assert aviso == {"tipo": "aviso", "mensagem": "Não consegui gerar a voz desta resposta."}
 
 
 def test_websocket_nao_sintetiza_audio_sem_pedido_de_voz(monkeypatch):
@@ -193,13 +241,11 @@ def test_websocket_nao_sintetiza_audio_sem_pedido_de_voz(monkeypatch):
 
     monkeypatch.setattr(main.tts, "sintetizar", tts_nao_deveria_ser_chamado)
 
-    cliente = TestClient(main.app)
-    with cliente.websocket_connect("/ws") as websocket:
-        websocket.send_json({"mensagem": "oi"})
+    with TestClient(main.app).websocket_connect("/ws") as websocket:
         websocket.receive_json()
-        fim = websocket.receive_json()
-
-    assert fim == {"tipo": "fim"}
+        assert _conversar(websocket)["tipo"] == "resposta"
+        websocket.send_json({"tipo": "ping"})
+        assert websocket.receive_json() == {"tipo": "pong"}
 
 
 def test_chat_sem_token_e_rejeitado_quando_token_esta_configurado(monkeypatch):
@@ -308,9 +354,5 @@ def test_websocket_com_token_correto_funciona(monkeypatch):
 
     cliente = TestClient(main.app)
     with cliente.websocket_connect("/ws?token=segredo-teste") as websocket:
-        websocket.send_json({"mensagem": "oi"})
-        pedaco = websocket.receive_json()
-        fim = websocket.receive_json()
-
-    assert pedaco == {"tipo": "pedaco", "texto": "ok"}
-    assert fim == {"tipo": "fim"}
+        assert websocket.receive_json()["tipo"] == "ola"
+        assert _conversar(websocket)["texto"] == "ok"

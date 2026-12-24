@@ -1,6 +1,10 @@
 """Servidor FastAPI do KORA: rotas de chat (texto e WebSocket) e frontend estatico."""
 
+import asyncio
 import base64
+import logging
+import uuid
+from collections import OrderedDict
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -10,11 +14,14 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from backend import config
-from backend.brain import briefing, busca_semantica, historico, llm, tools
+from backend.brain import acoes, briefing, busca_semantica, historico, llm, tools
 from backend.voice import tts
+
+logger = logging.getLogger("kora.servidor")
 
 DIRETORIO_FRONTEND = Path(__file__).resolve().parent.parent / "frontend"
 
+AVISO_SEM_FERRAMENTAS = "Cota do Gemini esgotada: esta resposta não teve acesso às notas nem à agenda."
 RESPOSTA_VAZIA = "Nao consegui formular uma resposta. Pode perguntar de novo?"
 
 
@@ -49,7 +56,13 @@ def exigir_token_http(authorization: str | None = Header(default=None)) -> None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Token de acesso invalido ou ausente")
 
 
-def _responder(mensagem: str) -> str:
+class Resposta(BaseModel):
+    texto: str
+    acoes: list[dict] = []
+    aviso: str | None = None
+
+
+def _responder(mensagem: str) -> Resposta:
     """Pergunta ao Gemini com as ferramentas e o historico recente, e salva os dois turnos."""
     turnos_anteriores = historico.carregar_recentes()
     resposta = llm.perguntar(mensagem, tools=tools.FERRAMENTAS, historico=turnos_anteriores)
@@ -57,7 +70,56 @@ def _responder(mensagem: str) -> str:
     texto = resposta.text or RESPOSTA_VAZIA
     historico.salvar_turno("usuario", mensagem)
     historico.salvar_turno("kora", texto)
-    return texto
+    aviso = AVISO_SEM_FERRAMENTAS if getattr(resposta, "sem_ferramentas", False) else None
+    return Resposta(texto=texto, acoes=acoes.listar(resposta), aviso=aviso)
+
+
+# Respostas recentes por id da mensagem. Se a conexao cair, a tela reenvia a
+# mesma mensagem com o mesmo id e recebe a resposta ja feita (ou em andamento),
+# em vez de a KORA repetir a acao (ex: criar o evento duas vezes).
+# ID_SERVIDOR muda quando o servidor reinicia e perde essa lista: ai a tela
+# nao reenvia sozinha.
+MAX_RESPOSTAS_GUARDADAS = 50
+ID_SERVIDOR = uuid.uuid4().hex
+_respostas: OrderedDict[str, asyncio.Task[Resposta]] = OrderedDict()
+
+
+def _responder_uma_vez(id_mensagem: str, mensagem: str) -> asyncio.Task[Resposta]:
+    if id_mensagem not in _respostas:
+        # Em outra thread: a chamada e bloqueante e pararia o servidor inteiro.
+        _respostas[id_mensagem] = asyncio.create_task(run_in_threadpool(_responder, mensagem))
+        while len(_respostas) > MAX_RESPOSTAS_GUARDADAS:
+            _respostas.popitem(last=False)
+    return _respostas[id_mensagem]
+
+
+async def _enviar_fala(websocket: WebSocket, texto: str) -> None:
+    try:
+        audio = await tts.sintetizar(texto)
+    except Exception as erro:
+        # So o tipo: a mensagem do edge-tts traz a URL inteira do servico.
+        logger.warning("Falha ao gerar a fala (%s)", type(erro).__name__)
+        await websocket.send_json({"tipo": "aviso", "mensagem": "Não consegui gerar a voz desta resposta."})
+        return
+    await websocket.send_bytes(audio)
+
+
+async def _atender(websocket: WebSocket, dados: dict) -> None:
+    """Responde uma mensagem do /ws. Se a conexao cair no meio, a resposta continua guardada."""
+    id_mensagem = str(dados.get("id") or uuid.uuid4())
+    try:
+        try:
+            # shield: fechar esta conexao nao pode cancelar a resposta que a proxima vai buscar.
+            resposta = await asyncio.shield(_responder_uma_vez(id_mensagem, dados.get("mensagem", "")))
+            await websocket.send_json({"tipo": "resposta", "id": id_mensagem, **resposta.model_dump()})
+            if dados.get("voz"):
+                await _enviar_fala(websocket, resposta.texto)
+        except (WebSocketDisconnect, asyncio.CancelledError):
+            raise
+        except Exception as erro:
+            await websocket.send_json({"tipo": "erro", "id": id_mensagem, "mensagem": str(erro)})
+    except (WebSocketDisconnect, RuntimeError):
+        logger.info("Conexao fechada antes de entregar a resposta")
 
 
 @app.get("/health")
@@ -67,7 +129,7 @@ def health() -> dict:
 
 @app.post("/chat", response_model=RespostaChat, dependencies=[Depends(exigir_token_http)])
 def chat(corpo: MensagemChat) -> RespostaChat:
-    return RespostaChat(resposta=_responder(corpo.mensagem))
+    return RespostaChat(resposta=_responder(corpo.mensagem).texto)
 
 
 @app.post("/agente/briefing", response_model=RespostaBriefing, dependencies=[Depends(exigir_token_http)])
@@ -91,8 +153,8 @@ async def agente_briefing(voz: bool = False) -> RespostaBriefing:
 async def chat_websocket(websocket: WebSocket, token: str | None = Query(default=None)) -> None:
     """Responde em texto e, se `voz` for pedido, envia o audio depois (em binario).
 
-    Sem streaming desde a Etapa 20: a resposta vai em um unico `pedaco`, porque
-    o streaming nao funciona junto com as ferramentas (ver llm.perguntar_stream).
+    Sem streaming desde a Etapa 20: a resposta chega inteira, porque o
+    streaming nao funciona junto com as ferramentas (ver llm.perguntar_stream).
     """
     await websocket.accept()
 
@@ -103,24 +165,23 @@ async def chat_websocket(websocket: WebSocket, token: str | None = Query(default
         await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
         return
 
+    await websocket.send_json({"tipo": "ola", "servidor": ID_SERVIDOR})
+    atendimentos: set[asyncio.Task[None]] = set()
     try:
         while True:
             dados = await websocket.receive_json()
-            mensagem = dados.get("mensagem", "")
-            voz = bool(dados.get("voz", False))
-            try:
-                # Em outra thread: a chamada e bloqueante e pararia o servidor inteiro.
-                resposta = await run_in_threadpool(_responder, mensagem)
-                await websocket.send_json({"tipo": "pedaco", "texto": resposta})
-                await websocket.send_json({"tipo": "fim"})
-
-                if voz:
-                    audio = await tts.sintetizar(resposta)
-                    await websocket.send_bytes(audio)
-            except Exception as erro:
-                await websocket.send_json({"tipo": "erro", "mensagem": str(erro)})
+            if dados.get("tipo") == "ping":
+                # A tela usa isto para descobrir se a conexao sobreviveu ao celular bloqueado.
+                await websocket.send_json({"tipo": "pong"})
+                continue
+            atendimento = asyncio.create_task(_atender(websocket, dados))
+            atendimentos.add(atendimento)
+            atendimento.add_done_callback(atendimentos.discard)
     except WebSocketDisconnect:
         pass
+    finally:
+        for atendimento in atendimentos:
+            atendimento.cancel()
 
 
 app.mount("/", StaticFiles(directory=DIRETORIO_FRONTEND, html=True), name="frontend")

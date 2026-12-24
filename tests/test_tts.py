@@ -1,5 +1,7 @@
 import asyncio
 
+import pytest
+
 from backend.voice import tts
 
 
@@ -50,3 +52,17 @@ def test_sintetizar_usa_voz_padrao_por_padrao(monkeypatch):
     asyncio.run(tts.sintetizar("oi"))
 
     assert instancias == [("oi", tts.VOZ_PADRAO)]
+
+
+@pytest.mark.parametrize(
+    ("markdown", "fala"),
+    [
+        ("## Agenda\n\n- **Dentista** as 14h\n- `ler_nota`", "Agenda\n\nDentista as 14h\nler_nota"),
+        ("Veja [a nota](https://exemplo.com/x) agora", "Veja a nota agora"),
+        ("Antes\n```mermaid\ngraph TD\n```\ndepois", "Antes\n (veja na tela) \ndepois"),
+        ("2 * 3 = 6 e 5 - 2 = 3", "2 * 3 = 6 e 5 - 2 = 3"),
+        ("arquivo nome_da_nota e *enfase*", "arquivo nome_da_nota e enfase"),
+    ],
+)
+def test_limpar_para_fala_tira_a_marcacao(markdown, fala):
+    assert tts.limpar_para_fala(markdown) == fala

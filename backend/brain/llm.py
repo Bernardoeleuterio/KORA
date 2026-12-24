@@ -29,7 +29,8 @@ URL_BASE_OPENROUTER = "https://openrouter.ai/api/v1"
 INSTRUCAO_SISTEMA_PADRAO = (
     "Voce e a KORA, uma assistente pessoal de IA do genero feminino: fale de si mesma no feminino. "
     "O usuario com quem voce esta conversando se chama Bernardo: ele e o criador da KORA, "
-    "responsavel pelo seu desenvolvimento."
+    "responsavel pelo seu desenvolvimento. "
+    "A tela mostra Markdown, blocos de codigo e diagramas (bloco ```mermaid, so quando pedirem um diagrama)."
 )
 
 DIAS_DA_SEMANA = (
@@ -186,6 +187,7 @@ class RespostaFallback:
     def __init__(self, text: str):
         self.text = text
         self.usage_metadata = None
+        self.sem_ferramentas = True
 
 
 def _perguntar_fallback(

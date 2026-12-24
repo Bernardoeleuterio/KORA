@@ -1,0 +1,70 @@
+"""Descreve, para mostrar na tela, o que a KORA fez com as ferramentas em uma resposta."""
+
+from urllib.parse import quote
+
+from backend import config
+
+MAX_NOTAS_POR_BUSCA = 5
+
+
+def _acao(icone: str, texto: str, nota: str | None = None) -> dict:
+    acao = {"icone": icone, "texto": texto}
+    if nota and config.OBSIDIAN_VAULT_NOME:
+        cofre = quote(config.OBSIDIAN_VAULT_NOME, safe="")
+        acao["link"] = f"obsidian://open?vault={cofre}&file={quote(nota.removesuffix('.md'), safe='')}"
+    return acao
+
+
+def _descrever(nome: str, args: dict, resultado: object) -> list[dict]:
+    caminho = str(args.get("caminho_relativo", ""))
+    nome_da_nota = caminho.removesuffix(".md")
+    if nome == "ler_nota":
+        return [_acao("📖", f"Leu {nome_da_nota}", caminho)]
+    if nome == "ler_secao_da_nota":
+        return [_acao("📖", f"Leu {nome_da_nota} › {args.get('secao', '')}", caminho)]
+    if nome == "criar_ou_editar_nota":
+        return [_acao("✏️", f"Salvou {nome_da_nota}", caminho)]
+    if nome == "buscar_notas_por_significado" and isinstance(resultado, list):
+        # Os trechos dessas notas vao para o modelo: sao a fonte da resposta.
+        notas = list(dict.fromkeys(r["caminho"] for r in resultado if isinstance(r, dict) and "caminho" in r))
+        if notas:
+            return [_acao("🔎", f"Consultou {n.removesuffix('.md')}", n) for n in notas[:MAX_NOTAS_POR_BUSCA]]
+    if nome.startswith("buscar_notas_"):
+        return [_acao("🔎", f"Buscou “{args.get('termo') or args.get('consulta') or ''}” nas notas")]
+    if nome in ("listar_notas", "listar_pasta"):
+        return [_acao("🗂️", f"Listou {args.get('subpasta') or 'as notas'}")]
+    if nome == "listar_eventos_agenda":
+        return [_acao("📅", "Consultou a agenda")]
+    if nome == "criar_evento_agenda":
+        return [_acao("📅", f"Criou o evento {args.get('titulo', '')}")]
+    if nome == "remover_evento_agenda":
+        return [_acao("🗑️", "Removeu um evento da agenda")]
+    if nome == "registrar_memoria":
+        # A ferramenta devolve a recusa como texto, sem erro.
+        if str(resultado).startswith("Registrado em "):
+            return [_acao("🧠", "Anotou na memória", str(resultado).removeprefix("Registrado em "))]
+        return []
+    return [_acao("⚙️", nome)]
+
+
+def listar(resposta) -> list[dict]:
+    """Acoes concluidas em uma resposta do Gemini, na ordem e sem repetir; as que deram erro ficam de fora."""
+    acoes: list[dict] = []
+    pendentes: list = []
+    for conteudo in getattr(resposta, "automatic_function_calling_history", None) or []:
+        for parte in conteudo.parts or []:
+            if parte.function_call:
+                pendentes.append(parte.function_call)
+            elif parte.function_response:
+                nome = parte.function_response.name
+                chamada = next((c for c in pendentes if c.name == nome), None)
+                if chamada is None:
+                    continue
+                pendentes.remove(chamada)
+                retorno = parte.function_response.response or {}
+                if "error" in retorno:
+                    continue
+                for acao in _descrever(nome, chamada.args or {}, retorno.get("result")):
+                    if acao not in acoes:
+                        acoes.append(acao)
+    return acoes

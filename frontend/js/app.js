@@ -10,7 +10,9 @@ const campoMensagem = document.getElementById("campo-mensagem");
 const botaoEnviar = formulario.querySelector("button[type=submit]");
 const botaoMicrofone = document.getElementById("botao-microfone");
 const botaoVoz = document.getElementById("botao-voz");
-const orbe = new OrbeVisualizer(document.getElementById("orbe"));
+const statusConexao = document.getElementById("status-conexao");
+const canvasOrbe = document.getElementById("orbe");
+const orbe = new OrbeVisualizer(canvasOrbe);
 
 // Token de acesso: pedido uma vez e guardado no navegador. Se o servidor nao
 // exigir token (KORA_ACCESS_TOKEN nao configurado), o valor vazio e ignorado.
@@ -25,13 +27,27 @@ function obterTokenDeAcesso() {
 
 const tokenDeAcesso = obterTokenDeAcesso();
 
-const protocolo = window.location.protocol === "https:" ? "wss" : "ws";
-const socket = new WebSocket(
-    `${protocolo}://${window.location.host}/ws?token=${encodeURIComponent(tokenDeAcesso)}`
-);
-socket.binaryType = "arraybuffer";
+const CHAVE_RASCUNHO = "kora_rascunho";
+const ESPERA_MAXIMA_MS = 15000;
+const PRAZO_PONG_MS = 5000;
+const INTERVALO_PING_MS = 20000;
 
-let bolhaResposta = null;
+let socket = null;
+let conectado = false;
+let tokenRecusado = false;
+let tentativas = 0;
+let idDoServidor = null;
+let temporizadorReconexao = null;
+let temporizadorPong = null;
+
+// Mensagem ainda sem resposta: {id, mensagem, voz, servidor}. `servidor` e o
+// processo que a recebeu (null enquanto nao foi enviada).
+let pendente = null;
+
+// Conversa por voz: a ultima mensagem foi falada, entao o microfone reabre
+// quando a KORA termina de falar.
+let conversaPorVoz = false;
+let mensagemFalada = false;
 
 // Modo Silencioso: comeca desativado (sem audio) ate o usuario ligar a voz,
 // evitando reproducao inesperada de audio (e possiveis bloqueios de autoplay
@@ -48,10 +64,62 @@ function atualizarBotaoVoz() {
 
 botaoVoz.addEventListener("click", () => {
     vozAtiva = !vozAtiva;
+    if (!vozAtiva) pararFala();
     atualizarBotaoVoz();
 });
 
 atualizarBotaoVoz();
+
+// Fala da KORA. `esperandoAudio` evita tocar um audio que chega depois de o
+// usuario ter pedido silencio.
+let audioAtual = null;
+let esperandoAudio = false;
+
+function atualizarOrbe() {
+    const falando = audioAtual !== null;
+    orbe.setEstado(falando ? "falando" : escutando ? "ouvindo" : pendente ? "pensando" : "ocioso");
+    canvasOrbe.classList.toggle("hud-orbe-falando", falando);
+    canvasOrbe.title = falando ? "Toque para interromper a fala" : "";
+    canvasOrbe.setAttribute("aria-label", falando ? "Interromper a fala" : "KORA");
+    canvasOrbe.tabIndex = falando ? 0 : -1;
+}
+
+function pararFala() {
+    esperandoAudio = false;
+    if (audioAtual) {
+        audioAtual.pause();
+        URL.revokeObjectURL(audioAtual.src);
+        audioAtual = null;
+    }
+    atualizarOrbe();
+}
+
+function tocarFala(dados) {
+    if (!esperandoAudio) return;
+    pararFala();
+    const audio = new Audio(URL.createObjectURL(new Blob([dados], { type: "audio/mpeg" })));
+    audioAtual = audio;
+    audio.addEventListener("ended", () => {
+        if (audio !== audioAtual) return;
+        pararFala();
+        if (conversaPorVoz && vozAtiva && !document.hidden) abrirMicrofone();
+    });
+    audio.play().catch((erro) => {
+        // pause() durante o inicio tambem rejeita; so interessa se ainda e o audio atual.
+        if (audio !== audioAtual) return;
+        console.error("Falha ao reproduzir audio:", erro);
+        pararFala();
+    });
+    atualizarOrbe();
+}
+
+canvasOrbe.addEventListener("click", pararFala);
+canvasOrbe.addEventListener("keydown", (evento) => {
+    if (evento.key === "Enter" || evento.key === " ") {
+        evento.preventDefault();
+        pararFala();
+    }
+});
 
 // Entrada de voz (Web Speech API): suportada no Chrome/Edge (desktop e Android)
 // via webkitSpeechRecognition. Sem suporte no Firefox e inconsistente no
@@ -71,21 +139,21 @@ if (ClasseReconhecimentoDeVoz) {
     reconhecimentoDeVoz.addEventListener("start", () => {
         escutando = true;
         botaoMicrofone.classList.add("hud-botao-microfone-ativo");
-        orbe.setEstado("pensando");
+        atualizarOrbe();
     });
 
     reconhecimentoDeVoz.addEventListener("result", (evento) => {
         const transcricao = evento.results[0][0].transcript;
         campoMensagem.value = transcricao;
+        mensagemFalada = true;
         formulario.requestSubmit();
+        mensagemFalada = false;
     });
 
     reconhecimentoDeVoz.addEventListener("end", () => {
         escutando = false;
         botaoMicrofone.classList.remove("hud-botao-microfone-ativo");
-        if (!campoMensagem.disabled) {
-            orbe.setEstado("ocioso");
-        }
+        atualizarOrbe();
     });
 
     reconhecimentoDeVoz.addEventListener("error", (evento) => {
@@ -121,7 +189,7 @@ if (ClasseReconhecimentoDeVoz) {
         if (escutando) {
             reconhecimentoDeVoz.stop();
         } else {
-            reconhecimentoDeVoz.start();
+            abrirMicrofone();
         }
     });
 
@@ -137,9 +205,7 @@ if (ClasseReconhecimentoDeVoz) {
                     if (status.state === "granted" && microfoneBloqueadoPermanentemente) {
                         microfoneBloqueadoPermanentemente = false;
                         botaoMicrofone.title = "Falar";
-                        if (!campoMensagem.disabled) {
-                            botaoMicrofone.disabled = false;
-                        }
+                        atualizarEntrada();
                     }
                 });
             })
@@ -149,7 +215,20 @@ if (ClasseReconhecimentoDeVoz) {
     botaoMicrofone.style.display = "none";
 }
 
+function abrirMicrofone() {
+    if (!reconhecimentoDeVoz || escutando || pendente || microfoneBloqueadoPermanentemente) return;
+    // Senao o microfone ouviria a propria KORA.
+    pararFala();
+    try {
+        reconhecimentoDeVoz.start();
+    } catch (erro) {
+        // O navegador ainda esta encerrando a escuta anterior.
+        console.warn("Microfone ocupado:", erro);
+    }
+}
+
 function adicionarMensagem(texto, autor) {
+    document.getElementById("boas-vindas")?.remove();
     const bolha = document.createElement("div");
     bolha.className = `mensagem mensagem-${autor}`;
     bolha.textContent = texto;
@@ -158,81 +237,221 @@ function adicionarMensagem(texto, autor) {
     return bolha;
 }
 
-function habilitarEntrada(habilitar) {
-    campoMensagem.disabled = !habilitar;
-    botaoEnviar.disabled = !habilitar;
-    if (ClasseReconhecimentoDeVoz) {
-        botaoMicrofone.disabled = !habilitar || microfoneBloqueadoPermanentemente;
+function adicionarResposta(dados) {
+    const bolha = adicionarMensagem("", "kora");
+
+    const texto = document.createElement("div");
+    texto.className = "mensagem-texto";
+    renderizarMarkdown(texto, dados.texto);
+    bolha.appendChild(texto);
+
+    if (dados.aviso) {
+        const aviso = document.createElement("p");
+        aviso.className = "aviso";
+        aviso.textContent = dados.aviso;
+        bolha.appendChild(aviso);
     }
-    if (habilitar) {
-        campoMensagem.focus();
+
+    if (dados.acoes && dados.acoes.length) {
+        const lista = document.createElement("ul");
+        lista.className = "acoes";
+        lista.setAttribute("aria-label", "O que a KORA usou");
+        dados.acoes.forEach((acao) => {
+            const temLink = acao.link && acao.link.startsWith("obsidian://");
+            const item = document.createElement(temLink ? "a" : "span");
+            item.className = "acao";
+            item.textContent = `${acao.icone} ${acao.texto}`;
+            if (temLink) {
+                item.href = acao.link;
+                item.title = "Abrir no Obsidian";
+            }
+            const linha = document.createElement("li");
+            linha.appendChild(item);
+            lista.appendChild(linha);
+        });
+        bolha.appendChild(lista);
+    }
+
+    // Mostra o comeco da resposta; ir direto ao fim esconderia as longas.
+    chat.scrollTop = bolha.offsetTop - chat.offsetTop - 12;
+}
+
+// Da para escrever a qualquer momento, inclusive sem conexao; so o envio
+// espera a resposta anterior.
+function atualizarEntrada() {
+    campoMensagem.disabled = tokenRecusado;
+    botaoEnviar.disabled = tokenRecusado || pendente !== null;
+    if (ClasseReconhecimentoDeVoz) {
+        botaoMicrofone.disabled = tokenRecusado || pendente !== null || microfoneBloqueadoPermanentemente;
     }
 }
 
-socket.addEventListener("open", () => {
-    habilitarEntrada(true);
-    orbe.setEstado("ocioso");
-});
+function mostrarStatus(texto) {
+    statusConexao.textContent = texto;
+    statusConexao.hidden = !texto;
+}
 
-socket.addEventListener("message", (evento) => {
-    if (evento.data instanceof ArrayBuffer) {
-        const url = URL.createObjectURL(new Blob([evento.data], { type: "audio/mpeg" }));
-        const audio = new Audio(url);
-        orbe.setEstado("falando");
-        audio.addEventListener("ended", () => {
-            URL.revokeObjectURL(url);
-            orbe.setEstado("ocioso");
-        });
-        audio.play().catch((erro) => console.error("Falha ao reproduzir audio:", erro));
+function concluirPendente() {
+    pendente = null;
+    atualizarEntrada();
+    atualizarOrbe();
+}
+
+function enviarPendente() {
+    if (!pendente || !conectado) return;
+    if (pendente.servidor && pendente.servidor !== idDoServidor) {
+        // O servidor reiniciou e esqueceu o que ja fez: reenviar poderia
+        // repetir a acao (ex: criar o evento duas vezes).
+        const { mensagem } = pendente;
+        concluirPendente();
+        if (!campoMensagem.value) campoMensagem.value = mensagem;
+        adicionarMensagem(
+            "A KORA reiniciou antes de responder. Confira se ela já fez o que você pediu antes de enviar de novo.",
+            "sistema"
+        );
+        return;
+    }
+    pendente.servidor = idDoServidor;
+    socket.send(JSON.stringify({ id: pendente.id, mensagem: pendente.mensagem, voz: pendente.voz }));
+}
+
+function conectar() {
+    clearTimeout(temporizadorReconexao);
+    clearTimeout(temporizadorPong);
+    temporizadorPong = null;
+    if (tokenRecusado) return;
+
+    conectado = false;
+    // O plano gratuito do Render hiberna: a primeira conexao pode levar perto de um minuto.
+    mostrarStatus(idDoServidor ? "Reconectando…" : "Acordando a KORA…");
+
+    const protocolo = window.location.protocol === "https:" ? "wss" : "ws";
+    const novo = new WebSocket(
+        `${protocolo}://${window.location.host}/ws?token=${encodeURIComponent(tokenDeAcesso)}`
+    );
+    novo.binaryType = "arraybuffer";
+    const anterior = socket;
+    socket = novo;
+    if (anterior) anterior.close();
+
+    novo.addEventListener("message", (evento) => {
+        if (novo === socket) receber(evento.data);
+    });
+    novo.addEventListener("close", (evento) => {
+        if (novo !== socket) return;
+        conectado = false;
+        if (evento.code === 1008) {
+            tokenRecusado = true;
+            window.localStorage.removeItem("kora_token");
+            mostrarStatus("");
+            adicionarMensagem("Token de acesso inválido. Recarregue a página para tentar de novo.", "sistema");
+            concluirPendente();
+            return;
+        }
+        mostrarStatus(idDoServidor ? "Reconectando…" : "Acordando a KORA…");
+        const espera = Math.min(1000 * 2 ** tentativas, ESPERA_MAXIMA_MS);
+        tentativas += 1;
+        clearTimeout(temporizadorReconexao);
+        temporizadorReconexao = setTimeout(conectar, espera);
+    });
+}
+
+function receber(conteudo) {
+    clearTimeout(temporizadorPong);
+    temporizadorPong = null;
+
+    if (conteudo instanceof ArrayBuffer) {
+        tocarFala(conteudo);
         return;
     }
 
-    const dados = JSON.parse(evento.data);
-
-    if (dados.tipo === "pedaco") {
-        if (!bolhaResposta) {
-            bolhaResposta = adicionarMensagem("", "kora");
-            orbe.setEstado("falando");
-        }
-        bolhaResposta.textContent += dados.texto;
+    const dados = JSON.parse(conteudo);
+    if (dados.tipo === "ola") {
+        conectado = true;
+        tentativas = 0;
+        idDoServidor = dados.servidor;
+        mostrarStatus("");
+        enviarPendente();
+    } else if (dados.tipo === "resposta") {
+        if (!pendente || dados.id !== pendente.id) return;
+        esperandoAudio = pendente.voz && vozAtiva;
+        concluirPendente();
+        adicionarResposta(dados);
         orbe.pulso();
-        chat.scrollTop = chat.scrollHeight;
-    } else if (dados.tipo === "fim") {
-        bolhaResposta = null;
-        habilitarEntrada(true);
-        orbe.setEstado("ocioso");
     } else if (dados.tipo === "erro") {
-        bolhaResposta = null;
+        if (pendente && dados.id === pendente.id) concluirPendente();
         adicionarMensagem(`Erro: ${dados.mensagem}`, "sistema");
-        habilitarEntrada(true);
-        orbe.setEstado("ocioso");
+    } else if (dados.tipo === "aviso") {
+        esperandoAudio = false;
+        adicionarMensagem(dados.mensagem, "sistema");
     }
-});
+}
 
-socket.addEventListener("close", (evento) => {
-    if (evento.code === 1008) {
-        window.localStorage.removeItem("kora_token");
-        adicionarMensagem("Token de acesso invalido. Recarregue a pagina para tentar de novo.", "sistema");
-    } else {
-        adicionarMensagem("Conexao com o KORA encerrada.", "sistema");
+// Depois de o celular bloquear, o navegador pode mostrar como aberta uma
+// conexao que ja morreu. So a resposta ao ping prova que ela funciona.
+function verificarConexao() {
+    if (tokenRecusado) return;
+    if (!conectado) {
+        if (socket.readyState !== WebSocket.CONNECTING) {
+            tentativas = 0;
+            conectar();
+        }
+        return;
     }
-    habilitarEntrada(false);
-    orbe.setEstado("ocioso");
-});
+    if (temporizadorPong) return;
+    socket.send(JSON.stringify({ tipo: "ping" }));
+    temporizadorPong = setTimeout(conectar, PRAZO_PONG_MS);
+}
 
-socket.addEventListener("error", () => {
-    adicionarMensagem("Erro na conexao com o KORA.", "sistema");
+document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) verificarConexao();
 });
+window.addEventListener("online", verificarConexao);
+window.addEventListener("pageshow", (evento) => {
+    if (evento.persisted) verificarConexao();
+});
+// So enquanto ha resposta a caminho: um ping constante impediria o Render de hibernar.
+setInterval(() => {
+    if (pendente && conectado && !document.hidden) verificarConexao();
+}, INTERVALO_PING_MS);
+
+function novoId() {
+    // randomUUID so existe em https e localhost.
+    return crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
+function enviarMensagem(mensagem) {
+    if (!mensagem || pendente || tokenRecusado) return false;
+    pararFala();
+    conversaPorVoz = mensagemFalada;
+    adicionarMensagem(mensagem, "usuario");
+    pendente = { id: novoId(), mensagem, voz: vozAtiva, servidor: null };
+    atualizarEntrada();
+    atualizarOrbe();
+    enviarPendente();
+    return true;
+}
+
+function guardarRascunho() {
+    window.sessionStorage.setItem(CHAVE_RASCUNHO, campoMensagem.value);
+}
+
+campoMensagem.addEventListener("input", guardarRascunho);
 
 formulario.addEventListener("submit", (evento) => {
     evento.preventDefault();
-    const mensagem = campoMensagem.value.trim();
-    if (!mensagem) return;
-
-    adicionarMensagem(mensagem, "usuario");
-    socket.send(JSON.stringify({ mensagem, voz: vozAtiva }));
-
-    campoMensagem.value = "";
-    habilitarEntrada(false);
-    orbe.setEstado("pensando");
+    if (enviarMensagem(campoMensagem.value.trim())) {
+        campoMensagem.value = "";
+        guardarRascunho();
+    }
 });
+
+chat.addEventListener("click", (evento) => {
+    const sugestao = evento.target.closest("[data-mensagem]");
+    if (sugestao) enviarMensagem(sugestao.dataset.mensagem);
+});
+
+campoMensagem.value = window.sessionStorage.getItem(CHAVE_RASCUNHO) || "";
+atualizarEntrada();
+atualizarOrbe();
+conectar();

@@ -14,6 +14,10 @@ OBSIDIAN_VAULT_PATH = os.getenv("OBSIDIAN_VAULT_PATH", "")
 KORA_ACCESS_TOKEN = os.getenv("KORA_ACCESS_TOKEN", "")
 PORT = int(os.getenv("PORT", "8000"))
 
+# Nome do Vault no app do Obsidian, para a tela abrir as notas com um clique.
+# Vazio: mostra o nome da nota sem link.
+OBSIDIAN_VAULT_NOME = os.getenv("OBSIDIAN_VAULT_NOME", "Meu-Vault-Obsidian")
+
 # Pastas do Vault que o assistente nunca le, escreve, lista ou inclui em
 # buscas (nem sequer aparecem como existentes). Lista separada por virgulas.
 VAULT_PASTAS_BLOQUEADAS = [
