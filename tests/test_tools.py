@@ -197,6 +197,8 @@ def test_ferramentas_registra_todas_as_funcoes():
         tools.buscar_notas_por_significado,
         tools.listar_eventos_agenda,
         tools.criar_evento_agenda,
+        tools.mudar_evento_agenda,
+        tools.buscar_horarios_livres,
         tools.remover_evento_agenda,
         tools.registrar_memoria,
     ]

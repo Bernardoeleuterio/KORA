@@ -138,6 +138,21 @@ def test_turno_sem_texto_de_terceiros_continua_sem_perguntar(monkeypatch, mundo)
     assert resposta.texto == "Resposta do modelo"
 
 
+def test_conflito_chega_ao_modelo_e_nao_aparece_como_criado(monkeypatch, mundo):
+    ocupado = {**MEU_EVENTO, "ocupa": True}
+    monkeypatch.setattr(tools.google_agenda, "listar_compromissos", lambda inicio, fim: [ocupado])
+    livres = ("buscar_horarios_livres", {"data_inicial": "2999-08-10"})
+    _modelo(monkeypatch, mundo, [CRIAR_EVENTO], [livres], texto="Você já tem dentista. Marco às 15h?")
+
+    resposta = main._responder("marque uma consulta às 14h")
+
+    assert mundo.feito == []
+    assert "você já tem “Dentista” das 14h às 15h" in mundo.resultados[0]["result"]["mensagem"]
+    assert mundo.resultados[1]["result"]["dias"][0]["livre"] == ["08:00 às 22:00"]
+    assert [acao["texto"] for acao in resposta.acoes] == ["Procurou horários livres na agenda"]
+    assert resposta.texto == "Você já tem dentista. Marco às 15h?"
+
+
 def test_proximo_turno_comeca_limpo(monkeypatch, mundo):
     _pedir(monkeypatch, mundo)
     _modelo(monkeypatch, mundo, [CRIAR_EVENTO])
@@ -411,7 +426,13 @@ def test_nome_do_evento_nao_leva_marcacao_nem_texto_longo_para_a_pergunta():
 
 @pytest.mark.parametrize(
     "ferramenta",
-    [tools.criar_ou_editar_nota, tools.criar_evento_agenda, tools.remover_evento_agenda, tools.registrar_memoria],
+    [
+        tools.criar_ou_editar_nota,
+        tools.criar_evento_agenda,
+        tools.mudar_evento_agenda,
+        tools.remover_evento_agenda,
+        tools.registrar_memoria,
+    ],
 )
 def test_gemini_ve_a_ferramenta_como_antes(ferramenta):
     cliente = CLIENTE._api_client

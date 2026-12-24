@@ -20,6 +20,8 @@ def descrever(nome: str, args: dict, resultado: object) -> list[dict]:
     if isinstance(resultado, dict) and resultado.get("situacao") == confirmacao.AGUARDANDO:
         # Nada foi feito: o pedido aparece a parte, com os botoes.
         return []
+    if confirmacao.foi_recusada(resultado):
+        return []
     caminho = str(args.get("caminho_relativo", ""))
     nome_da_nota = caminho.removesuffix(".md")
     if nome == "ler_nota":
@@ -40,7 +42,12 @@ def descrever(nome: str, args: dict, resultado: object) -> list[dict]:
     if nome == "listar_eventos_agenda":
         return [_acao("📅", "Consultou a agenda")]
     if nome == "criar_evento_agenda":
-        return [_acao("📅", f"Criou o evento {args.get('titulo', '')}")]
+        junto = isinstance(resultado, dict) and resultado.get("conflitos")
+        return [_acao("📅", f"Criou o evento {args.get('titulo', '')}{', junto com outro compromisso' if junto else ''}")]
+    if nome == "mudar_evento_agenda" and isinstance(resultado, dict):
+        return [_acao("📅", f"Mudou o evento {resultado['antes']['titulo']} {resultado['mudanca']}")]
+    if nome == "buscar_horarios_livres":
+        return [_acao("📅", "Procurou horários livres na agenda")]
     if nome == "remover_evento_agenda":
         return [_acao("🗑️", "Removeu um evento da agenda")]
     if nome == "registrar_memoria":

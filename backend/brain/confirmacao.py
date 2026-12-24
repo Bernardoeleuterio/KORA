@@ -34,6 +34,9 @@ RESPOSTA_AO_MODELO = {
         "O sistema ja vai mostrar o pedido e perguntar a ele. Nao diga que foi feito e nao tente de novo."
     ),
 }
+# Uma ferramenta devolve {"situacao": NAO_FEITO, "mensagem": ...} quando decidiu nao fazer
+# (ex: horario ocupado). A mensagem e para o usuario: apos um "sim", ela e a propria resposta.
+NAO_FEITO = "nao_feito"
 PEDIDO_SEM_EFEITO = "Esse pedido já foi respondido ou não vale mais. Se ainda quiser, é só pedir de novo."
 
 # So a frase inteira conta: "sim, mas muda o horario" e uma mensagem normal.
@@ -64,6 +67,8 @@ class Turno:
     tem_texto_de_terceiros: bool = False
     eventos: dict[str, dict] = field(default_factory=dict)
     acoes: list[Acao] = field(default_factory=list)
+    # Horarios com conflito que o usuario ainda nao conhece (ver agenda.py).
+    conflitos_novos: set[tuple] = field(default_factory=set)
 
 
 @dataclass
@@ -120,6 +125,10 @@ def novo_turno(desconfiar: bool = False) -> Iterator[Turno]:
         _turno.reset(ficha)
 
 
+def turno_atual() -> Turno | None:
+    return _turno.get()
+
+
 def registrar_eventos(eventos: list[dict]) -> None:
     """Anota os eventos que o modelo vai receber neste turno."""
     turno = _turno.get()
@@ -138,8 +147,16 @@ def evento_listado(evento_id: str) -> dict:
     return turno.eventos[evento_id]
 
 
-def exige_confirmacao(descrever: Callable[..., dict]) -> Callable:
-    """Decorator das ferramentas que alteram algo. `descrever` recebe os mesmos argumentos e levanta erro se forem invalidos."""
+def foi_recusada(resultado: object) -> bool:
+    return isinstance(resultado, dict) and resultado.get("situacao") == NAO_FEITO
+
+
+def exige_confirmacao(descrever: Callable[..., dict], conferir: Callable[..., dict | None] | None = None) -> Callable:
+    """Decorator das ferramentas que alteram algo. `descrever` recebe os mesmos argumentos e levanta erro se forem invalidos.
+
+    `conferir`, se dado, devolve a recusa que a ferramenta daria agora: melhor
+    dizer isso ja do que pedir um "sim" para algo que nao vai ser feito.
+    """
 
     def decorar(ferramenta: Callable) -> Callable:
         # wraps mantem nome, assinatura e docstring, que o Gemini le.
@@ -152,6 +169,9 @@ def exige_confirmacao(descrever: Callable[..., dict]) -> Callable:
             ligados.apply_defaults()
             argumentos = dict(ligados.arguments)
             if not any(a.nome == ferramenta.__name__ and a.argumentos == argumentos for a in turno.acoes):
+                recusa = conferir(**argumentos) if conferir else None
+                if recusa:
+                    return recusa
                 turno.acoes.append(Acao(ferramenta.__name__, ferramenta, argumentos, descrever(**argumentos)))
             return dict(RESPOSTA_AO_MODELO)
 
@@ -237,7 +257,7 @@ def decidir(mensagem: str, escolha: dict | None = None) -> Decisao:
 
 
 def _executar(pedido: Pedido) -> Decisao:
-    feitas, falhas, resultados = [], [], []
+    feitas, falhas, recusas, resultados = [], [], [], []
     for acao in pedido.acoes:
         try:
             resultado = acao.funcao(**acao.argumentos)
@@ -246,6 +266,9 @@ def _executar(pedido: Pedido) -> Decisao:
             logger.warning("Falha ao executar %s confirmada (%s)", acao.nome, type(erro).__name__)
             falhas.append(acao)
             continue
+        if foi_recusada(resultado):
+            recusas.append(resultado["mensagem"])
+            continue
         feitas.append(acao)
         resultados.append((acao.nome, acao.argumentos, resultado))
     partes = []
@@ -253,4 +276,5 @@ def _executar(pedido: Pedido) -> Decisao:
         partes.append(f"Pronto, acabei de {_resumir(feitas)}.")
     if falhas:
         partes.append(f"Deu erro ao {_resumir(falhas)}. Confira antes de pedir de novo.")
+    partes += recusas
     return Decisao(texto=" ".join(partes), feitas=resultados)

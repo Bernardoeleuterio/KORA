@@ -18,10 +18,16 @@ from backend import config
 
 ESCOPOS = ["https://www.googleapis.com/auth/calendar"]
 MAX_EVENTOS = 100
+# Maior pagina que a API aceita, para a conta de conflitos nao ficar pela metade.
+MAX_COMPROMISSOS = 2500
 
 
 class GoogleAgendaError(Exception):
     """Erro de configuracao ou de chamada a API do Google Agenda."""
+
+
+class ConsultaIncompleta(Exception):
+    """Ha mais eventos do que foi possivel ler, entao nao da para afirmar que um horario esta livre."""
 
 
 def _credenciais() -> Credentials:
@@ -65,6 +71,36 @@ def _formatar_evento(item: dict) -> dict:
     }
 
 
+def _impedimento(item: dict) -> str | None:
+    """Por que o evento nao pode ser mudado por aqui, em uma frase para o usuario; None se pode."""
+    if (item.get("organizer") or {}).get("self") is not True:
+        return "quem organiza é outra pessoa, então só ela pode mudar"
+    if item.get("eventType") in ("fromGmail", "birthday"):
+        return "o Google não deixa mudar o horário nem o nome de eventos criados pelo Gmail ou de aniversário"
+    if item.get("locked"):
+        return "ele está bloqueado para mudanças no Google Agenda"
+    if item.get("recurrence"):
+        return "esse é o evento que se repete inteiro, e eu só mudo uma ocorrência de cada vez"
+    return None
+
+
+def _detalhar_evento(item: dict) -> dict:
+    return {
+        **_formatar_evento(item),
+        "ocupa": item.get("transparency") != "transparent",
+        "repete": "recurringEventId" in item,
+        "tem_convidados": any(not convidado.get("self") for convidado in item.get("attendees", [])),
+        "impedimento": _impedimento(item),
+    }
+
+
+def _recusado_por_mim(item: dict) -> bool:
+    return any(
+        convidado.get("self") and convidado.get("responseStatus") == "declined"
+        for convidado in item.get("attendees", [])
+    )
+
+
 def listar_eventos(
     data_inicio: datetime | None = None, data_fim: datetime | None = None, max_eventos: int = MAX_EVENTOS
 ) -> tuple[list[dict], bool]:
@@ -74,7 +110,19 @@ def listar_eventos(
     """
     inicio = data_inicio or datetime.now().astimezone()
     fim = data_fim or (inicio + timedelta(days=1))
+    itens, ha_mais = _buscar_itens(inicio, fim, max_eventos)
+    return [_formatar_evento(item) for item in itens], ha_mais
 
+
+def listar_compromissos(inicio: datetime, fim: datetime) -> list[dict]:
+    """Eventos que tocam o periodo, sem os recusados e com o que horarios.py precisa (`ocupa`)."""
+    itens, ha_mais = _buscar_itens(inicio, fim, MAX_COMPROMISSOS)
+    if ha_mais:
+        raise ConsultaIncompleta(f"Mais de {MAX_COMPROMISSOS} eventos no periodo")
+    return [_detalhar_evento(item) for item in itens if not _recusado_por_mim(item)]
+
+
+def _buscar_itens(inicio: datetime, fim: datetime, max_eventos: int) -> tuple[list[dict], bool]:
     servico = _servico()
     itens: list[dict] = []
     proxima_pagina = None
@@ -99,7 +147,16 @@ def listar_eventos(
             break
 
     ha_mais = bool(proxima_pagina) or len(itens) > max_eventos
-    return [_formatar_evento(item) for item in itens[:max_eventos]], ha_mais
+    return itens[:max_eventos], ha_mais
+
+
+def buscar_evento(evento_id: str) -> dict:
+    """Um evento pelo id. Em evento que se repete, o id que listar_eventos devolve e o de uma ocorrencia."""
+    item = _servico().events().get(calendarId="primary", eventId=evento_id).execute()
+    if item.get("status") == "cancelled":
+        # A API ainda devolve evento apagado, e as vezes so com o id.
+        raise ValueError("Esse evento ja foi apagado da agenda")
+    return _detalhar_evento(item)
 
 
 def criar_evento(titulo: str, inicio: datetime, fim: datetime, descricao: str = "") -> dict:
@@ -111,6 +168,24 @@ def criar_evento(titulo: str, inicio: datetime, fim: datetime, descricao: str = 
         "end": {"dateTime": fim.isoformat()},
     }
     item = _servico().events().insert(calendarId="primary", body=corpo).execute()
+    return _formatar_evento(item)
+
+
+def _quando(texto: str) -> dict:
+    return {"dateTime": texto} if "T" in texto else {"date": texto}
+
+
+def mudar_evento(evento_id: str, inicio: str, fim: str, titulo: str = "") -> dict:
+    """Troca o horario (e o titulo, se dado) e devolve o evento como ficou.
+
+    `inicio` e `fim` no formato que listar_eventos devolve. O patch so altera os
+    campos enviados: descricao, local, convidados e avisos ficam como estao. Com
+    o id de uma ocorrencia, as outras do evento que se repete nao mudam.
+    """
+    corpo = {"start": _quando(inicio), "end": _quando(fim)}
+    if titulo:
+        corpo["summary"] = titulo
+    item = _servico().events().patch(calendarId="primary", eventId=evento_id, body=corpo).execute()
     return _formatar_evento(item)
 
 
