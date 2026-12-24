@@ -441,7 +441,7 @@ function mostrarStatus(texto) {
 function mostrarDesconexao() {
     const reconectando = idDoServidor ? "Reconectando…" : "Acordando a KORA…";
     // Com a conversa aberta no celular, este e o unico lugar que explica a espera.
-    const semInternet = pendente ? "Sem internet: envio quando voltar" : "Sem internet";
+    const semInternet = pendente ? "Sem internet. Já guardei" : "Sem internet";
     mostrarStatus(semRede ? semInternet : reconectando);
     atualizarOrbe();
 }
