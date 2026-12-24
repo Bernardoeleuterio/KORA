@@ -209,12 +209,13 @@ FRASES = [
 ]
 
 
-def _pedaco(ordem, audio, fim=False, id_mensagem="m1"):
+def _pedaco(ordem, audio, fim=False, id_mensagem="m1", texto=None):
     return {
         "tipo": "fala",
         "id": id_mensagem,
         "ordem": ordem,
         "fim": fim,
+        "texto": texto or FRASES[ordem],
         "audio": base64.b64encode(audio.encode()).decode(),
     }
 
@@ -402,7 +403,7 @@ def test_websocket_falha_na_voz_nao_perde_a_resposta_nem_mostra_erro_tecnico(mon
         websocket.receive_json()
         assert _conversar(websocket, id="m1", voz=True)["texto"] == "Ola"
         assert websocket.receive_json() == {"tipo": "aviso", "mensagem": "Não consegui gerar a voz desta resposta."}
-        assert websocket.receive_json() == _pedaco(0, "", fim=True)
+        assert websocket.receive_json() == _pedaco(0, "", fim=True, texto="Ola.")
 
 
 def test_websocket_nao_sintetiza_audio_sem_pedido_de_voz(monkeypatch):

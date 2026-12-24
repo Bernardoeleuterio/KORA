@@ -14,7 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from backend import config
-from backend.brain import acoes, briefing, busca_semantica, confirmacao, historico, imagem, llm, opcoes, tools
+from backend.brain import acoes, briefing, busca_semantica, confirmacao, historico, imagem, llm, opcoes, painel, tools
 from backend.voice import tts
 
 logger = logging.getLogger("kora.servidor")
@@ -165,10 +165,18 @@ async def _enviar_fala(websocket: WebSocket, id_mensagem: str, texto: str) -> No
         async with vagas:
             return await tts.sintetizar_frase(frase)
 
-    geracoes = [asyncio.create_task(gerar(frase)) for frase in tts.dividir_em_frases(texto)]
+    frases = tts.dividir_em_frases(texto)
+    geracoes = [asyncio.create_task(gerar(frase)) for frase in frases]
     try:
         for ordem, geracao in enumerate(geracoes):
-            fala = {"tipo": "fala", "id": id_mensagem, "ordem": ordem, "fim": ordem == len(geracoes) - 1}
+            fala = {
+                "tipo": "fala",
+                "id": id_mensagem,
+                "ordem": ordem,
+                "fim": ordem == len(geracoes) - 1,
+                # A tela mostra a frase enquanto ela toca.
+                "texto": frases[ordem],
+            }
             # wait: se este atendimento for cancelado, `await geracao` cancelaria so ela
             # primeiro e abriria vaga para mais uma frase comecar a toa.
             await asyncio.wait([geracao])
@@ -240,6 +248,12 @@ def chat(corpo: MensagemChat) -> RespostaChat:
     except imagem.FotoInvalida as erro:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(erro)) from erro
     return RespostaChat(resposta=resposta.texto, opcoes=resposta.opcoes)
+
+
+@app.get("/painel", dependencies=[Depends(exigir_token_http)])
+def dados_do_painel() -> dict:
+    """Agenda de hoje, pastas do Vault e notas recentes, para os paineis em volta da conversa."""
+    return painel.montar()
 
 
 @app.post("/agente/briefing", response_model=RespostaBriefing, dependencies=[Depends(exigir_token_http)])
