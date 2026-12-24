@@ -400,3 +400,32 @@ def test_perguntar_stream_propaga_erro_que_nao_e_de_cota(monkeypatch):
 
     with pytest.raises(errors.ClientError):
         asyncio.run(coletar())
+
+
+def test_perguntar_falada_pede_resposta_curta_so_quando_informado(monkeypatch):
+    cliente_fake = FakeClient(FakeResponse())
+    monkeypatch.setattr(llm, "_get_client", lambda: cliente_fake)
+
+    llm.perguntar("oi", falada=True)
+    llm.perguntar("oi")
+    llm.perguntar("oi", system_instruction="seja direto", falada=True)
+
+    falada, digitada, propria = [c["config"].system_instruction for c in cliente_fake.models.chamadas]
+    assert llm.INSTRUCAO_FALADA in falada
+    assert llm.INSTRUCAO_FALADA not in digitada
+    assert propria == "seja direto"
+
+
+def test_perguntar_falada_vale_tambem_no_fallback(monkeypatch):
+    erro_cota = errors.ClientError(429, {"error": {"status": "RESOURCE_EXHAUSTED"}})
+    monkeypatch.setattr(llm, "_get_client", lambda: FakeClientComErro(erro_cota))
+    instrucoes = []
+    monkeypatch.setattr(
+        llm, "_perguntar_fallback", lambda pergunta, instrucao, historico: instrucoes.append(instrucao)
+    )
+
+    llm.perguntar("oi", falada=True)
+    llm.perguntar("oi")
+
+    assert llm.INSTRUCAO_FALADA in instrucoes[0]
+    assert llm.INSTRUCAO_FALADA not in instrucoes[1]

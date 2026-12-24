@@ -40,7 +40,7 @@ let idDoServidor = null;
 let temporizadorReconexao = null;
 let temporizadorPong = null;
 
-// Mensagem ainda sem resposta: {id, mensagem, voz, servidor}. `servidor` e o
+// Mensagem ainda sem resposta: {id, mensagem, voz, falada, servidor}. `servidor` e o
 // processo que a recebeu (null enquanto nao foi enviada).
 let pendente = null;
 
@@ -64,19 +64,32 @@ function atualizarBotaoVoz() {
 
 botaoVoz.addEventListener("click", () => {
     vozAtiva = !vozAtiva;
-    if (!vozAtiva) pararFala();
+    if (vozAtiva) liberarAudio();
+    else pararFala();
     atualizarBotaoVoz();
 });
 
 atualizarBotaoVoz();
 
-// Fala da KORA. `esperandoAudio` evita tocar um audio que chega depois de o
-// usuario ter pedido silencio.
-let audioAtual = null;
-let esperandoAudio = false;
+// Fala da KORA, que chega frase por frase: {id, fila, tocando, comecou, completa}.
+// `fila` guarda os audios (base64) ainda nao tocados. Fica null quando nao ha
+// fala; pedaco que chega depois disso, ou de outra mensagem, e descartado.
+let fala = null;
+
+// Sempre o mesmo elemento: o Safari bloqueia play() fora de um toque, menos em
+// um elemento que ja tenha tocado durante um toque (ver liberarAudio).
+const audio = new Audio();
+const SILENCIO =
+    "data:audio/wav;base64,UklGRnQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YVAAAACA" +
+    "gICA".repeat(26) + "gA==";
+
+function liberarAudio() {
+    audio.src = SILENCIO;
+    audio.play().catch(() => {});
+}
 
 function atualizarOrbe() {
-    const falando = audioAtual !== null;
+    const falando = fala !== null && fala.comecou;
     orbe.setEstado(falando ? "falando" : escutando ? "ouvindo" : pendente ? "pensando" : "ocioso");
     canvasOrbe.classList.toggle("hud-orbe-falando", falando);
     canvasOrbe.title = falando ? "Toque para interromper a fala" : "";
@@ -84,34 +97,65 @@ function atualizarOrbe() {
     canvasOrbe.tabIndex = falando ? 0 : -1;
 }
 
+function calar(id) {
+    if (conectado) socket.send(JSON.stringify({ tipo: "calar", id }));
+}
+
 function pararFala() {
-    esperandoAudio = false;
-    if (audioAtual) {
-        audioAtual.pause();
-        URL.revokeObjectURL(audioAtual.src);
-        audioAtual = null;
+    if (fala) {
+        // Se falta chegar alguma frase, o servidor ainda esta gerando.
+        if (!fala.completa) calar(fala.id);
+        fala = null;
+        audio.pause();
+        URL.revokeObjectURL(audio.src);
     }
     atualizarOrbe();
 }
 
-function tocarFala(dados) {
-    if (!esperandoAudio) return;
-    pararFala();
-    const audio = new Audio(URL.createObjectURL(new Blob([dados], { type: "audio/mpeg" })));
-    audioAtual = audio;
-    audio.addEventListener("ended", () => {
-        if (audio !== audioAtual) return;
+function receberFala({ id, audio: pedaco, fim }) {
+    if (!fala || id !== fala.id) return;
+    if (pedaco) fala.fila.push(pedaco);
+    fala.completa = fim;
+    if (!fala.tocando) tocarProximaFrase();
+}
+
+function tocarProximaFrase() {
+    fala.tocando = fala.fila.length > 0;
+    if (!fala.tocando) {
+        // Sem `completa`, a proxima frase ainda esta a caminho e a fala continua.
+        if (!fala.completa) return;
+        const { comecou } = fala;
         pararFala();
-        if (conversaPorVoz && vozAtiva && !document.hidden) abrirMicrofone();
-    });
+        if (comecou && conversaPorVoz && vozAtiva && !document.hidden) abrirMicrofone();
+        return;
+    }
+    const atual = fala;
+    const bytes = Uint8Array.from(atob(fala.fila.shift()), (letra) => letra.charCodeAt(0));
+    URL.revokeObjectURL(audio.src);
+    audio.src = URL.createObjectURL(new Blob([bytes], { type: "audio/mpeg" }));
+    fala.comecou = true;
     audio.play().catch((erro) => {
-        // pause() durante o inicio tambem rejeita; so interessa se ainda e o audio atual.
-        if (audio !== audioAtual) return;
+        // pause() durante o inicio tambem rejeita; so interessa se ainda e a fala atual.
+        if (fala !== atual) return;
         console.error("Falha ao reproduzir audio:", erro);
         pararFala();
     });
     atualizarOrbe();
 }
+
+// A conexao caiu: toca o que ja chegou e encerra, porque o resto nao vem mais.
+function encerrarRecebimentoDaFala() {
+    if (fala) receberFala({ id: fala.id, audio: "", fim: true });
+}
+
+audio.addEventListener("ended", () => {
+    if (fala && fala.tocando) tocarProximaFrase();
+});
+audio.addEventListener("error", () => {
+    if (!fala || !fala.tocando) return;
+    console.error("Falha no audio:", audio.error);
+    pararFala();
+});
 
 canvasOrbe.addEventListener("click", pararFala);
 canvasOrbe.addEventListener("keydown", (evento) => {
@@ -312,7 +356,7 @@ function enviarPendente() {
         return;
     }
     pendente.servidor = idDoServidor;
-    socket.send(JSON.stringify({ id: pendente.id, mensagem: pendente.mensagem, voz: pendente.voz }));
+    socket.send(JSON.stringify({ id: pendente.id, mensagem: pendente.mensagem, voz: pendente.voz, falada: pendente.falada }));
 }
 
 function conectar() {
@@ -322,6 +366,7 @@ function conectar() {
     if (tokenRecusado) return;
 
     conectado = false;
+    encerrarRecebimentoDaFala();
     // O plano gratuito do Render hiberna: a primeira conexao pode levar perto de um minuto.
     mostrarStatus(idDoServidor ? "Reconectando…" : "Acordando a KORA…");
 
@@ -329,7 +374,6 @@ function conectar() {
     const novo = new WebSocket(
         `${protocolo}://${window.location.host}/ws?token=${encodeURIComponent(tokenDeAcesso)}`
     );
-    novo.binaryType = "arraybuffer";
     const anterior = socket;
     socket = novo;
     if (anterior) anterior.close();
@@ -340,6 +384,7 @@ function conectar() {
     novo.addEventListener("close", (evento) => {
         if (novo !== socket) return;
         conectado = false;
+        encerrarRecebimentoDaFala();
         if (evento.code === 1008) {
             tokenRecusado = true;
             window.localStorage.removeItem("kora_token");
@@ -360,11 +405,6 @@ function receber(conteudo) {
     clearTimeout(temporizadorPong);
     temporizadorPong = null;
 
-    if (conteudo instanceof ArrayBuffer) {
-        tocarFala(conteudo);
-        return;
-    }
-
     const dados = JSON.parse(conteudo);
     if (dados.tipo === "ola") {
         conectado = true;
@@ -374,15 +414,20 @@ function receber(conteudo) {
         enviarPendente();
     } else if (dados.tipo === "resposta") {
         if (!pendente || dados.id !== pendente.id) return;
-        esperandoAudio = pendente.voz && vozAtiva;
+        if (pendente.voz && vozAtiva) {
+            fala = { id: dados.id, fila: [], tocando: false, comecou: false, completa: false };
+        } else if (pendente.voz) {
+            calar(dados.id);
+        }
         concluirPendente();
         adicionarResposta(dados);
         orbe.pulso();
     } else if (dados.tipo === "erro") {
         if (pendente && dados.id === pendente.id) concluirPendente();
         adicionarMensagem(`Erro: ${dados.mensagem}`, "sistema");
+    } else if (dados.tipo === "fala") {
+        receberFala(dados);
     } else if (dados.tipo === "aviso") {
-        esperandoAudio = false;
         adicionarMensagem(dados.mensagem, "sistema");
     }
 }
@@ -410,9 +455,9 @@ window.addEventListener("online", verificarConexao);
 window.addEventListener("pageshow", (evento) => {
     if (evento.persisted) verificarConexao();
 });
-// So enquanto ha resposta a caminho: um ping constante impediria o Render de hibernar.
+// So enquanto ha resposta ou fala a caminho: um ping constante impediria o Render de hibernar.
 setInterval(() => {
-    if (pendente && conectado && !document.hidden) verificarConexao();
+    if ((pendente || (fala && !fala.completa)) && conectado && !document.hidden) verificarConexao();
 }, INTERVALO_PING_MS);
 
 function novoId() {
@@ -425,7 +470,7 @@ function enviarMensagem(mensagem) {
     pararFala();
     conversaPorVoz = mensagemFalada;
     adicionarMensagem(mensagem, "usuario");
-    pendente = { id: novoId(), mensagem, voz: vozAtiva, servidor: null };
+    pendente = { id: novoId(), mensagem, voz: vozAtiva, falada: mensagemFalada, servidor: null };
     atualizarEntrada();
     atualizarOrbe();
     enviarPendente();
