@@ -1,0 +1,33 @@
+.bom-dia { flex: none; padding: 12px 14px 14px; border: 1px solid var(--linha); border-radius: var(--raio); background: var(--painel); }
+.bom-dia[open] { border-color: color-mix(in oklab, var(--cor) 55%, var(--linha)); }
+.bom-dia summary { position: relative; padding-right: 22px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; min-height: 28px; cursor: pointer; list-style: none; }
+.bom-dia summary::-webkit-details-marker { display: none; }
+.bom-dia summary::after { content: "▸"; position: absolute; top: 2px; right: 0; color: var(--apagado); }
+.bom-dia[open] summary::after { content: "▾"; }
+.bom-dia summary strong { font-size: 18px; font-weight: 600; }
+.bom-dia summary span, .bom-dia small { color: var(--apagado); font-size: 14px; }
+.bom-dia h3 { margin-top: 14px; font-size: 14px; font-weight: 600; color: var(--realce); }
+.bom-dia p { font-size: 15px; overflow-wrap: anywhere; }
+.bom-dia .bom-dia-frase { margin-top: 6px; }
+.bom-dia p a { color: var(--apagado); font-size: 14px; text-underline-offset: 3px; }
+.bom-dia-pendencias { list-style: none; padding: 0; }
+.bom-dia-pendencias li { display: grid; padding: 6px 0; font-size: 15px; line-height: 1.35; overflow-wrap: anywhere; }
+.bom-dia-pendencias li + li { border-top: 1px solid var(--linha); }
+.bom-dia .com-prazo { color: var(--aviso); }
+.bom-dia .pedido-botoes { margin-top: 14px; }
+.bom-dia-link { padding: 0; min-height: 32px; color: var(--apagado); font-size: 14px; text-align: left; text-decoration: underline; text-underline-offset: 3px; }
+.bom-dia-link:hover { color: var(--texto); }
+.bom-dia > .bom-dia-link { margin-top: 8px; }
+.bom-dia .aviso { margin-top: 12px; }
+#chat:has(.bom-dia) #boas-vindas { display: none; }
+#painel-hoje .bom-dia-link { flex: none; margin-top: 4px; }
+
+@media (max-width: 959px) {
+    /* Fechado e sem conversa: so uma linha acima da caixa de texto, com o nucleo do tamanho normal. */
+    :root:not(.com-conversa):has(.bom-dia) .hud { grid-template: "topo" auto "centro" minmax(0, 1fr) "conversa" auto "pe" auto / minmax(0, 1fr); }
+    :root:not(.com-conversa):has(.bom-dia) .painel-conversa { display: block; padding: 0; border: 0; background: none; }
+    :root:not(.com-conversa):has(.bom-dia) .painel-conversa > header,
+    :root:not(.com-conversa):has(.bom-dia) .painel-conversa::before,
+    :root:not(.com-conversa):has(.bom-dia) .painel-conversa::after { display: none; }
+    :root:not(.com-conversa):has(.bom-dia) #chat { padding: 0; mask-image: none; }
+}

@@ -59,3 +59,8 @@ INDICE_EXCLUIR = [
 GOOGLE_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID", "")
 GOOGLE_CLIENT_SECRET = os.getenv("GOOGLE_CLIENT_SECRET", "")
 GOOGLE_REFRESH_TOKEN = os.getenv("GOOGLE_REFRESH_TOKEN", "")
+
+# Onde ver o clima do resumo do dia, em graus decimais. So no ambiente: o repositorio e publico.
+# Sem as duas, o resumo simplesmente nao mostra clima.
+KORA_CLIMA_LATITUDE = os.getenv("KORA_CLIMA_LATITUDE", "").strip()
+KORA_CLIMA_LONGITUDE = os.getenv("KORA_CLIMA_LONGITUDE", "").strip()

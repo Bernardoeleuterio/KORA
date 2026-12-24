@@ -440,7 +440,7 @@ def _notas_recentes(texto: str) -> str:
     if not _FALA_DE_NOTA_RECENTE.search(lembretes._normalizar(texto)):
         return ""
     try:
-        recentes = painel._notas_recentes(painel._notas_visiveis(), MAX_NOTAS_RECENTES)
+        recentes = painel.notas_recentes(painel._notas_visiveis(), MAX_NOTAS_RECENTES)
     except (obsidian_tool.VaultError, OSError, git.GitError, ValueError) as erro:
         logger.warning("Notas recentes indisponiveis (%s)", type(erro).__name__)
         return ""

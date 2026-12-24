@@ -106,6 +106,7 @@ botaoVoz.addEventListener("click", () => {
 });
 
 atualizarBotaoVoz();
+const bomDia = new BomDia(tokenDeAcesso);
 
 // Fala da KORA, que chega frase por frase: {id, fila, frase, tocando, comecou, completa}.
 // `fila` guarda as frases ainda nao tocadas ({audio em base64, texto}) e `frase` e o
@@ -572,6 +573,7 @@ function receber(conteudo) {
         mostrarStatus("");
         painel.atualizar();
         enviarPendente();
+        bomDia.aoAbrir();
         atualizarOrbe();
     } else if (dados.tipo === "resposta") {
         if (!pendente || dados.id !== pendente.id) return;
