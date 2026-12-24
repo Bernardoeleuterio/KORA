@@ -30,6 +30,7 @@ const tokenDeAcesso = obterTokenDeAcesso();
 const CHAVE_RASCUNHO = "kora_rascunho";
 const ESPERA_MAXIMA_MS = 15000;
 const PRAZO_PONG_MS = 5000;
+const PRAZO_PONG_COM_FOTO_MS = 20000;
 const INTERVALO_PING_MS = 20000;
 
 let socket = null;
@@ -40,7 +41,7 @@ let idDoServidor = null;
 let temporizadorReconexao = null;
 let temporizadorPong = null;
 
-// Mensagem ainda sem resposta: {id, mensagem, voz, servidor}. `servidor` e o
+// Mensagem ainda sem resposta: {id, mensagem, foto, voz, servidor}. `servidor` e o
 // processo que a recebeu (null enquanto nao foi enviada).
 let pendente = null;
 
@@ -280,7 +281,7 @@ function adicionarResposta(dados) {
 // espera a resposta anterior.
 function atualizarEntrada() {
     campoMensagem.disabled = tokenRecusado;
-    botaoEnviar.disabled = tokenRecusado || pendente !== null;
+    botaoEnviar.disabled = tokenRecusado || pendente !== null || fotoEmPreparo;
     if (ClasseReconhecimentoDeVoz) {
         botaoMicrofone.disabled = tokenRecusado || pendente !== null || microfoneBloqueadoPermanentemente;
     }
@@ -302,8 +303,9 @@ function enviarPendente() {
     if (pendente.servidor && pendente.servidor !== idDoServidor) {
         // O servidor reiniciou e esqueceu o que ja fez: reenviar poderia
         // repetir a acao (ex: criar o evento duas vezes).
-        const { mensagem } = pendente;
+        const { mensagem, foto } = pendente;
         concluirPendente();
+        if (foto && !fotoEscolhida) anexarFoto(foto);
         if (!campoMensagem.value) campoMensagem.value = mensagem;
         adicionarMensagem(
             "A KORA reiniciou antes de responder. Confira se ela já fez o que você pediu antes de enviar de novo.",
@@ -312,7 +314,8 @@ function enviarPendente() {
         return;
     }
     pendente.servidor = idDoServidor;
-    socket.send(JSON.stringify({ id: pendente.id, mensagem: pendente.mensagem, voz: pendente.voz }));
+    const foto = pendente.foto ? fotoEmBase64(pendente.foto) : undefined;
+    socket.send(JSON.stringify({ id: pendente.id, mensagem: pendente.mensagem, foto, voz: pendente.voz }));
 }
 
 function conectar() {
@@ -400,7 +403,17 @@ function verificarConexao() {
     }
     if (temporizadorPong) return;
     socket.send(JSON.stringify({ tipo: "ping" }));
-    temporizadorPong = setTimeout(conectar, PRAZO_PONG_MS);
+    esperarPong();
+}
+
+function esperarPong() {
+    // Em rede lenta, o ping espera na fila atras da foto: enquanto ela sobe, a conexao esta viva.
+    const naFila = socket.bufferedAmount;
+    const prazo = pendente && pendente.foto ? PRAZO_PONG_COM_FOTO_MS : PRAZO_PONG_MS;
+    temporizadorPong = setTimeout(() => {
+        if (socket.bufferedAmount < naFila) esperarPong();
+        else conectar();
+    }, prazo);
 }
 
 document.addEventListener("visibilitychange", () => {
@@ -420,12 +433,13 @@ function novoId() {
     return crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
 
-function enviarMensagem(mensagem) {
-    if (!mensagem || pendente || tokenRecusado) return false;
+function enviarMensagem(mensagem, foto = null) {
+    if ((!mensagem && !foto) || pendente || tokenRecusado || fotoEmPreparo) return false;
     pararFala();
     conversaPorVoz = mensagemFalada;
-    adicionarMensagem(mensagem, "usuario");
-    pendente = { id: novoId(), mensagem, voz: vozAtiva, servidor: null };
+    const bolha = adicionarMensagem(mensagem, "usuario");
+    if (foto) mostrarFotoNaBolha(bolha, foto);
+    pendente = { id: novoId(), mensagem, foto, voz: vozAtiva, servidor: null };
     atualizarEntrada();
     atualizarOrbe();
     enviarPendente();
@@ -440,7 +454,8 @@ campoMensagem.addEventListener("input", guardarRascunho);
 
 formulario.addEventListener("submit", (evento) => {
     evento.preventDefault();
-    if (enviarMensagem(campoMensagem.value.trim())) {
+    if (enviarMensagem(campoMensagem.value.trim(), fotoEscolhida)) {
+        removerFoto();
         campoMensagem.value = "";
         guardarRascunho();
     }

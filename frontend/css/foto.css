@@ -1,0 +1,100 @@
+.escolha-foto {
+    position: relative;
+    display: flex;
+}
+
+.hud-botao-foto {
+    padding: 0.75rem 1rem;
+    font-size: 1.1rem;
+    line-height: 1;
+}
+
+.menu-foto {
+    position: absolute;
+    right: 0;
+    bottom: calc(100% + 0.5rem);
+    z-index: 1;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    border: 1px solid var(--cor-borda);
+    border-radius: 12px;
+    background: var(--cor-fundo);
+}
+
+.menu-foto button {
+    padding: 0.8rem 1rem;
+    border: none;
+    background: transparent;
+    color: var(--cor-texto);
+    font-size: 0.95rem;
+    text-align: left;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.menu-foto button + button {
+    border-top: 1px solid var(--cor-borda);
+}
+
+.previa-foto {
+    display: flex;
+    align-items: center;
+    gap: 0.7rem;
+}
+
+.previa-foto img {
+    width: 56px;
+    height: 56px;
+    border: 1px solid var(--cor-borda);
+    border-radius: 10px;
+    object-fit: cover;
+}
+
+.previa-foto p {
+    flex: 1;
+    margin: 0;
+    color: var(--cor-texto-fraco);
+    font-size: 0.8rem;
+}
+
+.previa-foto button {
+    width: 2.5rem;
+    height: 2.5rem;
+    border: 1px solid var(--cor-borda);
+    border-radius: 50%;
+    background: transparent;
+    color: var(--cor-texto-fraco);
+    cursor: pointer;
+}
+
+:is(.menu-foto, .previa-foto, .previa-foto img, .previa-foto button)[hidden] {
+    display: none;
+}
+
+.mensagem-foto {
+    display: block;
+    max-width: 100%;
+    max-height: 260px;
+    border-radius: 8px;
+}
+
+.mensagem-foto:not(:last-child) {
+    margin-bottom: 0.4rem;
+}
+
+/* Com mais um botao na linha, sobra pouco espaco para escrever. */
+@media (max-width: 480px) {
+    .hud-formulario {
+        gap: 0.4rem;
+    }
+
+    .hud-formulario .hud-botao {
+        padding: 0.75rem 0.65rem;
+        letter-spacing: 0;
+    }
+
+    .hud-formulario .hud-campo {
+        padding-inline: 0.7rem;
+    }
+}
