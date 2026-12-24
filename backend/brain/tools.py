@@ -7,7 +7,17 @@ Python automaticamente quando o modelo decide usa-la.
 
 from datetime import datetime, timedelta
 
-from backend.brain import busca_semantica, confirmacao, google_agenda, memoria, obsidian_tool, opcoes, pedacos
+from backend.brain import (
+    agenda,
+    busca_semantica,
+    confirmacao,
+    google_agenda,
+    horarios,
+    memoria,
+    obsidian_tool,
+    opcoes,
+    pedacos,
+)
 
 
 def ler_nota(caminho_relativo: str) -> str:
@@ -151,50 +161,127 @@ def listar_eventos_agenda(dias: int = 1) -> list[dict]:
     return avisos + eventos
 
 
-def _ler_data_hora(texto: str) -> datetime:
-    """Sem fuso no texto, vale o horario de Brasilia (o servidor roda em UTC)."""
-    data_hora = datetime.fromisoformat(texto)
-    return data_hora if data_hora.tzinfo else data_hora.replace(tzinfo=memoria.FUSO_BRASILIA)
+CONFLITO_AUTORIZADO = "marcar mesmo que já tenha outro compromisso nesse horário"
 
 
-def _data_hora_por_extenso(texto: str) -> str:
-    data_hora = _ler_data_hora(texto)
-    fuso = "" if data_hora.utcoffset() == memoria.FUSO_BRASILIA.utcoffset(None) else f", UTC{data_hora:%z}"
-    return f"{data_hora:%d/%m/%Y às %H:%M}{fuso}"
-
-
-def _descrever_evento_novo(titulo: str, inicio: str, fim: str, descricao: str) -> dict:
-    comeco = _data_hora_por_extenso(inicio)
+def _descrever_evento_novo(
+    titulo: str, inicio: str, fim: str, descricao: str, marcar_mesmo_com_conflito: bool
+) -> dict:
+    comeco = horarios.data_hora_por_extenso(inicio)
+    mesmo_assim = ", mesmo que já tenha outro compromisso" if marcar_mesmo_com_conflito else ""
     return {
-        "resumo": f"criar o evento “{confirmacao.nome_curto(titulo)}” em {comeco}",
+        "resumo": f"criar o evento “{confirmacao.nome_curto(titulo)}” em {comeco}{mesmo_assim}",
         "titulo": "Criar evento na agenda",
         "detalhes": _detalhes(
-            evento=titulo or "(sem título)", início=comeco, fim=_data_hora_por_extenso(fim), descrição=descricao
+            evento=titulo or "(sem título)",
+            início=comeco,
+            fim=horarios.data_hora_por_extenso(fim),
+            descrição=descricao,
+            conflito=CONFLITO_AUTORIZADO if marcar_mesmo_com_conflito else "",
         ),
     }
 
 
-@confirmacao.exige_confirmacao(_descrever_evento_novo)
-def criar_evento_agenda(titulo: str, inicio: str, fim: str, descricao: str = "") -> dict:
-    """Cria um evento no Google Agenda.
+def _conferir_evento_novo(
+    titulo: str, inicio: str, fim: str, descricao: str, marcar_mesmo_com_conflito: bool
+) -> dict | None:
+    return agenda.conferir_evento_novo(titulo, inicio, fim, marcar_mesmo_com_conflito)[0]
+
+
+@confirmacao.exige_confirmacao(_descrever_evento_novo, _conferir_evento_novo)
+def criar_evento_agenda(
+    titulo: str, inicio: str, fim: str, descricao: str = "", marcar_mesmo_com_conflito: bool = False
+) -> dict:
+    """Cria um evento no Google Agenda, se o horario estiver livre.
+
+    Se a resposta tiver situacao "nao_feito", nada foi criado: conte ao usuario o que esta em mensagem e pergunte.
 
     Args:
         titulo: titulo do evento.
         inicio: data/hora de inicio em ISO 8601, no horario de Brasilia, ex: "2026-08-10T14:00:00-03:00".
         fim: data/hora de fim em ISO 8601, ex: "2026-08-10T15:00:00-03:00".
         descricao: descricao opcional do evento.
+        marcar_mesmo_com_conflito: true so quando o usuario, ja sabendo do conflito, disse para marcar assim mesmo.
     """
-    return google_agenda.criar_evento(titulo, _ler_data_hora(inicio), _ler_data_hora(fim), descricao)
+    return agenda.criar(titulo, inicio, fim, descricao, marcar_mesmo_com_conflito)
 
 
-def _data_do_evento(texto: str) -> str:
-    # Evento de dia inteiro vem so com a data.
-    return _data_hora_por_extenso(texto) if "T" in texto else f"{datetime.fromisoformat(texto):%d/%m/%Y}"
+def _descrever_mudanca(
+    evento_id: str, novo_inicio: str, novo_fim: str, novo_titulo: str, marcar_mesmo_com_conflito: bool
+) -> dict:
+    # _conferir_mudanca acabou de ler o evento na agenda.
+    antes = confirmacao.evento_listado(evento_id)
+    depois = agenda.aplicar_mudanca(antes, novo_inicio, novo_fim, novo_titulo)
+    mudanca = agenda.descrever_mudanca(antes, depois)
+    mesmo_assim = ", mesmo que já tenha outro compromisso" if marcar_mesmo_com_conflito else ""
+    return {
+        "resumo": f"mudar o evento “{confirmacao.nome_curto(antes['titulo'])}” {mudanca}{mesmo_assim}",
+        "titulo": "Mudar evento da agenda",
+        "detalhes": _detalhes(
+            evento=antes["titulo"],
+            antes=horarios.periodo_por_extenso(antes),
+            depois=horarios.periodo_por_extenso(depois),
+            nome=depois["titulo"] if depois["titulo"] != antes["titulo"] else "",
+            repetição="só esta ocorrência muda" if antes["repete"] else "",
+            convidados="a mudança aparece na agenda deles também" if antes["tem_convidados"] else "",
+            conflito=CONFLITO_AUTORIZADO if marcar_mesmo_com_conflito else "",
+        ),
+    }
+
+
+def _conferir_mudanca(
+    evento_id: str, novo_inicio: str, novo_fim: str, novo_titulo: str, marcar_mesmo_com_conflito: bool
+) -> dict | None:
+    return agenda.conferir_mudanca(evento_id, novo_inicio, novo_fim, novo_titulo, marcar_mesmo_com_conflito)
+
+
+@confirmacao.exige_confirmacao(_descrever_mudanca, _conferir_mudanca)
+def mudar_evento_agenda(
+    evento_id: str,
+    novo_inicio: str = "",
+    novo_fim: str = "",
+    novo_titulo: str = "",
+    marcar_mesmo_com_conflito: bool = False,
+) -> dict:
+    """Muda o horario ou o titulo de um evento que ja existe, sem apagar e criar de novo. O que ficar vazio nao muda.
+
+    Em evento que se repete, muda so aquela ocorrencia; diga isso ao usuario.
+    Se a resposta tiver situacao "nao_feito", nada mudou: conte ao usuario o que esta em mensagem e pergunte.
+
+    Args:
+        evento_id: id do evento, devolvido por listar_eventos_agenda.
+        novo_inicio: novo inicio em ISO 8601, ex: "2026-08-11T16:00:00-03:00"; so a data ("2026-08-11") mantem a hora.
+        novo_fim: novo fim em ISO 8601; deixe vazio para manter a duracao.
+        novo_titulo: novo titulo, so se o usuario pediu.
+        marcar_mesmo_com_conflito: true so quando o usuario, ja sabendo do conflito, disse para mudar assim mesmo.
+    """
+    return agenda.mudar(evento_id, novo_inicio, novo_fim, novo_titulo, marcar_mesmo_com_conflito)
+
+
+def buscar_horarios_livres(
+    data_inicial: str,
+    data_final: str = "",
+    duracao_minutos: int = 30,
+    hora_inicial: str = "08:00",
+    hora_final: str = "22:00",
+) -> dict:
+    """Diz quando o usuario esta livre na agenda, dia por dia, no horario de Brasilia.
+
+    Use para "quando estou livre na quinta?" ou "acha duas horas para estudar esta semana".
+
+    Args:
+        data_inicial: primeiro dia, ex: "2026-08-13".
+        data_final: ultimo dia, incluido na busca; deixe vazio para um dia so.
+        duracao_minutos: tempo livre seguido de que o usuario precisa.
+        hora_inicial: a partir de que horas procurar em cada dia, ex: "08:00".
+        hora_final: ate que horas procurar em cada dia, ex: "22:00"; "24:00" e a meia-noite.
+    """
+    return agenda.procurar_livres(data_inicial, data_final, duracao_minutos, hora_inicial, hora_final)
 
 
 def _descrever_remocao(evento_id: str) -> dict:
     evento = confirmacao.evento_listado(evento_id)
-    inicio = _data_do_evento(evento["inicio"])
+    inicio = horarios.data_do_evento(evento["inicio"])
     return {
         "resumo": f"apagar o evento “{confirmacao.nome_curto(evento['titulo'])}” de {inicio}",
         "titulo": "Apagar evento da agenda",
@@ -248,6 +335,8 @@ FERRAMENTAS = [
     buscar_notas_por_significado,
     listar_eventos_agenda,
     criar_evento_agenda,
+    mudar_evento_agenda,
+    buscar_horarios_livres,
     remover_evento_agenda,
     registrar_memoria,
     opcoes.mostrar_opcoes,
