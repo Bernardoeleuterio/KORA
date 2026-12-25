@@ -263,7 +263,8 @@ async def _conectar(conector: Conector):
     if conector.chave_env:
         cabecalhos["Authorization"] = f"Bearer {os.getenv(conector.chave_env, '').strip()}"
     async with httpx2.AsyncClient(
-        headers=cabecalhos, timeout=PRAZO, trust_env=False, transport=_transporte_limitado(httpx2)
+        # Folga: quem conta o prazo e o asyncio.timeout em _rodar, que avisa "demorou demais".
+        headers=cabecalhos, timeout=PRAZO + 5, trust_env=False, transport=_transporte_limitado(httpx2)
     ) as http:
         transporte = streamable_http.streamable_http_client(
             conector.endereco, http_client=http, max_sse_event_size=MAX_BYTES
