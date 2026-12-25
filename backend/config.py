@@ -91,6 +91,13 @@ KORA_PILOTO = os.getenv("KORA_PILOTO", "nao").strip().lower() == "sim"
 # Aplicativos que ela pode abrir, no formato "nome=caminho;nome=caminho". So no ambiente: o repositorio e publico.
 KORA_PILOTO_APPS = os.getenv("KORA_PILOTO_APPS", "")
 
+# Agentes locais: mandar tarefas ao Claude Code e ao Antigravity deste PC (ver brain/agentes.py).
+KORA_AGENTES = os.getenv("KORA_AGENTES", "nao").strip().lower() == "sim"
+# Projetos em que eles podem trabalhar, "nome=caminho;nome=caminho". So no ambiente: o repositorio e publico.
+KORA_AGENTES_PASTAS = os.getenv("KORA_AGENTES_PASTAS", "")
+# Onde ficam as copias de cada tarefa. Vazio: a pasta KORA\agentes dos dados de programas do usuario.
+KORA_AGENTES_COPIAS = os.getenv("KORA_AGENTES_COPIAS", "").strip()
+
 # Conectores MCP (ver brain/conectores.py), em JSON: na variavel (site) ou no arquivo, que o git
 # ignora (PC). Sem nenhum dos dois, desligado.
 KORA_CONECTORES = os.getenv("KORA_CONECTORES", "").strip()

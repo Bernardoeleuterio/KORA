@@ -111,6 +111,12 @@ botaoVoz.addEventListener("click", () => {
 atualizarBotaoVoz();
 const bomDia = new BomDia(tokenDeAcesso);
 new Avisos(painel);
+const agente = new AgenteNaTela(tokenDeAcesso, (quadro) => {
+    const bolha = adicionarMensagem("", "kora");
+    bolha.appendChild(quadro);
+    chat.scrollTop = chat.scrollHeight;
+    return bolha;
+});
 
 // Fala da KORA, que chega frase por frase: {id, fila, frase, tocando, comecou, completa}.
 // `fila` guarda as frases ainda nao tocadas ({audio em base64, texto}) e `frase` e o
@@ -667,6 +673,7 @@ function receber(conteudo) {
         tentativas = 0;
         idDoServidor = dados.servidor;
         oferecerPesquisa(dados.pesquisa === true);
+        agente.ligar(dados.agentes === true);
         mostrarStatus("");
         painel.atualizar();
         enviarPendente();
@@ -685,6 +692,8 @@ function receber(conteudo) {
         // A KORA pode ter mexido na agenda ou nas notas.
         if (dados.acoes && dados.acoes.length) painel.atualizar();
         orbe.pulso();
+        // A resposta pode ter comecado ou cancelado uma tarefa.
+        agente.conferir();
     } else if (dados.tipo === "andamento") {
         if (!pendente || dados.id !== pendente.id) return;
         mostrarAndamento(dados.texto);

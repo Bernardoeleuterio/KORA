@@ -1,0 +1,31 @@
+/* Tarefa de um agente local: cartao na conversa, com o andamento e depois o resultado */
+.agente { padding: 12px 14px 14px; border: 1px solid var(--linha); border-radius: var(--raio); background: var(--painel); }
+.agente-andando { border-color: color-mix(in oklab, var(--cor) 55%, var(--linha)); }
+.agente-falhou { border-color: var(--aviso); }
+.agente header { display: flex; align-items: baseline; gap: 10px; }
+.agente h3 { font-size: 16px; font-weight: 600; }
+.agente-projeto { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; color: var(--apagado); }
+.agente-tempo { font-size: 14px; font-variant-numeric: tabular-nums; color: var(--apagado); }
+.agente-pedido { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; margin-top: 4px; font-size: 14px; color: var(--apagado); overflow-wrap: anywhere; }
+.agente-situacao { margin-top: 8px; font-size: 15px; overflow-wrap: anywhere; }
+.agente-andando .agente-situacao { color: var(--realce); }
+.agente-modo { display: block; margin-bottom: 10px; font-size: 14px; color: var(--apagado); }
+
+.agente details { margin-top: 6px; border-top: 1px solid var(--linha); font-size: 15px; }
+.agente summary { display: flex; align-items: center; gap: 8px; min-height: 44px; color: var(--apagado); font-size: 14px; cursor: pointer; list-style: none; }
+.agente summary::-webkit-details-marker { display: none; }
+.agente summary::after { content: "▸"; }
+.agente [open] > summary::after { content: "▾"; }
+.agente summary:hover { color: var(--texto); }
+.agente-resposta { max-height: 18rem; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.agente-arquivos { list-style: none; padding: 0; }
+.agente-arquivos li { display: flex; justify-content: space-between; gap: 12px; padding: 4px 0; overflow-wrap: anywhere; }
+.agente-arquivos small { flex: none; font-size: 14px; color: var(--apagado); }
+.agente-diff { max-height: 20rem; padding: 10px 0; overflow: auto; border-radius: var(--raio); background: #0a0707; font: 13px/1.5 Consolas, ui-monospace, monospace; }
+.agente-diff span { display: block; min-width: max-content; padding: 0 12px; white-space: pre; }
+.agente-diff .diff-arquivo { color: var(--apagado); }
+.agente-diff .diff-lugar { color: var(--realce); }
+.agente-diff .diff-mais { color: #b9e3b4; background: #14251599; }
+.agente-diff .diff-menos { color: #ffb3aa; background: #3a141499; }
+.agente-copia { margin-top: 10px; font-size: 14px; color: var(--apagado); overflow-wrap: anywhere; }
+.agente-copia code { font: 13px/1.5 Consolas, ui-monospace, monospace; user-select: all; }

@@ -6,7 +6,18 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from backend import config  # noqa: E402
-from backend.brain import agenda, conectores, confirmacao, google_agenda, lembretes, llm, modelos, silencio  # noqa: E402
+from backend.brain import (  # noqa: E402
+    agenda,
+    agentes,
+    agentes_programas,
+    conectores,
+    confirmacao,
+    google_agenda,
+    lembretes,
+    llm,
+    modelos,
+    silencio,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -58,3 +69,17 @@ def sem_conectores(monkeypatch):
     monkeypatch.setattr(config, "KORA_CONECTORES", "")
     monkeypatch.setattr(config, "KORA_CONECTORES_ARQUIVO", "")
     monkeypatch.setattr(conectores, "_estados", None)
+
+
+@pytest.fixture(autouse=True)
+def sem_agente_de_verdade(monkeypatch):
+    """Nenhum teste chama o Claude ou o Antigravity instalados, nem avisa o escritorio 3D que estiver aberto."""
+
+    def recusar(agente, proibidas):
+        raise AssertionError("um teste tentou chamar um agente de verdade")
+
+    monkeypatch.setattr(config, "KORA_AGENTES", False)
+    monkeypatch.setattr(config, "KORA_AGENTES_PASTAS", "")
+    monkeypatch.setattr(agentes_programas, "comando_do", recusar)
+    monkeypatch.setattr(agentes, "PORTA_DO_ESCRITORIO", None)
+    monkeypatch.setattr(agentes, "_ultima", None)
