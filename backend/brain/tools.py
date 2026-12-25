@@ -17,6 +17,7 @@ from backend.brain import (
     horarios,
     lembretes,
     memoria,
+    modelos,
     obsidian_tool,
     opcoes,
     pedacos,
@@ -533,7 +534,7 @@ def _pesquisar_com_sim(pergunta: str) -> object:
     try:
         return pesquisa.pesquisar(pergunta)
     except Exception as erro:
-        return {"situacao": confirmacao.NAO_FEITO, "mensagem": pesquisa.explicar(erro)}
+        return {"situacao": confirmacao.NAO_FEITO, "mensagem": modelos.explicar(erro)}
 
 
 def pesquisar_na_web(pergunta: str) -> dict:
@@ -566,7 +567,7 @@ def pesquisar_na_web(pergunta: str) -> dict:
         try:
             turno.pesquisa = pesquisa.pesquisar(pergunta, turno.falada)
         except Exception as erro:
-            return {"situacao": confirmacao.NAO_FEITO, "mensagem": pesquisa.explicar(erro)}
+            return {"situacao": confirmacao.NAO_FEITO, "mensagem": modelos.explicar(erro)}
     return {
         "resposta": turno.pesquisa.texto,
         "aviso": (
@@ -603,12 +604,12 @@ FERRAMENTAS = [
     listar_rotinas,
     apagar_rotina,
     ver_resumo_do_dia,
-    pesquisar_na_web,
     # So no computador do dono, com KORA_PILOTO=sim; no site, lista vazia.
     *piloto.ferramentas(),
 ]
 
 
 def do_turno() -> list:
-    """As da KORA e as dos conectores do dono, se houver (ver conectores.py). Chame dentro do turno."""
-    return FERRAMENTAS + conectores.ferramentas()
+    """As da KORA, a pesquisa na web se houver chave e as dos conectores do dono (ver conectores.py). Chame dentro do turno."""
+    da_web = [pesquisar_na_web] if pesquisa.disponivel() else []
+    return FERRAMENTAS + da_web + conectores.ferramentas()

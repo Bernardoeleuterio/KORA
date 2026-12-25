@@ -42,8 +42,11 @@
 }
 
 .fontes ol {
-    list-style: none;
-    padding: 0;
+    padding: 0 0 0 26px;
+}
+
+.fontes li::marker {
+    color: var(--apagado);
 }
 
 .fontes li + li {

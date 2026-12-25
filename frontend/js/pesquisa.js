@@ -11,12 +11,20 @@ const convitePadrao = campoDaPesquisa.placeholder;
 
 // Vale so para a proxima mensagem: app.js desliga ao enviar.
 let pesquisaLigada = false;
+// So o servidor sabe se tem a chave da pesquisa: ate ele dizer, o botao fica escondido.
+let semPesquisa = false;
 
 function ligarPesquisa(ligada) {
-    pesquisaLigada = ligada;
-    botaoPesquisa.setAttribute("aria-pressed", String(ligada));
+    pesquisaLigada = ligada && !semPesquisa;
+    botaoPesquisa.setAttribute("aria-pressed", String(pesquisaLigada));
     // A cor sozinha nao bastaria para mostrar que esta ligado.
-    campoDaPesquisa.placeholder = ligada ? "Pesquisar na web" : convitePadrao;
+    campoDaPesquisa.placeholder = pesquisaLigada ? "Pesquisar na web" : convitePadrao;
+}
+
+function oferecerPesquisa(disponivel) {
+    semPesquisa = !disponivel;
+    botaoPesquisa.hidden = semPesquisa;
+    if (semPesquisa) ligarPesquisa(false);
 }
 
 botaoPesquisa.addEventListener("click", () => {
@@ -51,7 +59,9 @@ function lerFonte(fonte) {
 
 // Titulo e endereco vem de paginas de outras pessoas, entao so textContent. Sem fontes, null.
 function montarFontes(fontes) {
-    const validas = (Array.isArray(fontes) ? fontes : []).map(lerFonte).filter(Boolean);
+    // O texto cita as fontes pelo numero: cada uma guarda o seu, mesmo que outra nao apareca.
+    const lidas = (Array.isArray(fontes) ? fontes : []).map((fonte, i) => ({ ...lerFonte(fonte), numero: i + 1 }));
+    const validas = lidas.filter((fonte) => fonte.endereco);
     if (!validas.length) return null;
 
     const quadro = document.createElement("details");
@@ -60,7 +70,7 @@ function montarFontes(fontes) {
     const resumo = document.createElement("summary");
     resumo.textContent = `Fontes (${validas.length})`;
     const lista = document.createElement("ol");
-    validas.forEach(({ titulo, endereco, site }) => {
+    validas.forEach(({ titulo, endereco, site, numero }) => {
         const link = document.createElement("a");
         link.href = endereco;
         link.target = "_blank";
@@ -73,6 +83,7 @@ function montarFontes(fontes) {
             link.appendChild(linha);
         });
         const item = document.createElement("li");
+        item.value = numero;
         item.appendChild(link);
         lista.appendChild(item);
     });
@@ -80,4 +91,4 @@ function montarFontes(fontes) {
     return quadro;
 }
 
-if (typeof module !== "undefined") module.exports = { lerFonte, montarFontes, mostrarAndamento, ligarPesquisa };
+if (typeof module !== "undefined") module.exports = { lerFonte, montarFontes, mostrarAndamento, ligarPesquisa, oferecerPesquisa };

@@ -98,8 +98,6 @@ class Resposta(BaseModel):
     opcoes: dict | None = None
     # As paginas de uma pesquisa na web: [{"titulo", "endereco", "site"}] (ver pesquisa.py).
     fontes: list[dict] = []
-    # O HTML das sugestoes de busca do Google, que precisa aparecer junto; a tela mostra isolado.
-    sugestoes: list[str] = []
 
 
 def _perguntar_ao_gemini(
@@ -188,7 +186,7 @@ def _perguntar_ao_gemini(
 
 
 def _da_pesquisa(resultado: pesquisa.Resultado | None) -> dict:
-    return {"fontes": resultado.fontes, "sugestoes": resultado.sugestoes} if resultado else {}
+    return {"fontes": resultado.fontes} if resultado else {}
 
 
 def _depois_da_pesquisa(turno: confirmacao.Turno, texto: str | None) -> str:
@@ -402,7 +400,8 @@ async def _atender(websocket: WebSocket, dados: dict, falas: dict[str, asyncio.T
                 falas[id_mensagem] = asyncio.current_task()
             await websocket.send_json({"tipo": "resposta", "id": id_mensagem, **resposta.model_dump()})
             if dados.get("voz"):
-                await _enviar_fala(websocket, id_mensagem, resposta.texto)
+                texto = pesquisa.sem_citacoes(resposta.texto) if resposta.fontes else resposta.texto
+                await _enviar_fala(websocket, id_mensagem, texto)
         except (WebSocketDisconnect, asyncio.CancelledError):
             raise
         except Exception as erro:
@@ -446,7 +445,8 @@ def chat(corpo: MensagemChat) -> RespostaChat:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(erro)) from erro
     texto = resposta.texto
     if resposta.fontes:
-        texto += "\n\nFontes:\n" + "\n".join(f"- {fonte['site']}: {fonte['endereco']}" for fonte in resposta.fontes)
+        linhas = (f"{n}. {fonte['site']}: {fonte['endereco']}" for n, fonte in enumerate(resposta.fontes, 1))
+        texto += "\n\nFontes:\n" + "\n".join(linhas)
     return RespostaChat(resposta=texto, opcoes=resposta.opcoes)
 
 
@@ -505,7 +505,7 @@ async def chat_websocket(websocket: WebSocket, token: str | None = Query(default
         await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
         return
 
-    await websocket.send_json({"tipo": "ola", "servidor": ID_SERVIDOR})
+    await websocket.send_json({"tipo": "ola", "servidor": ID_SERVIDOR, "pesquisa": pesquisa.disponivel()})
     atendimentos: set[asyncio.Task[None]] = set()
     falas: dict[str, asyncio.Task] = {}
     try:

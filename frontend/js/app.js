@@ -666,6 +666,7 @@ function receber(conteudo) {
         semRede = false;
         tentativas = 0;
         idDoServidor = dados.servidor;
+        oferecerPesquisa(dados.pesquisa === true);
         mostrarStatus("");
         painel.atualizar();
         enviarPendente();

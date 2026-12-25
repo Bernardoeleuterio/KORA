@@ -130,11 +130,11 @@ def test_websocket_responde_com_as_ferramentas(monkeypatch):
     monkeypatch.setattr(main.llm, "perguntar", fake_perguntar)
 
     with TestClient(main.app).websocket_connect("/ws") as websocket:
-        assert websocket.receive_json() == {"tipo": "ola", "servidor": main.ID_SERVIDOR}
+        assert websocket.receive_json() == {"tipo": "ola", "servidor": main.ID_SERVIDOR, "pesquisa": False}
         resposta = _conversar(websocket, id="m1")
 
     assert chamadas == [("oi", main.tools.FERRAMENTAS, [])]
-    assert resposta == {"tipo": "resposta", "id": "m1", "texto": "Ola mundo", "acoes": [], "aviso": None, "confirmacao": None, "opcoes": None, "fontes": [], "sugestoes": []}
+    assert resposta == {"tipo": "resposta", "id": "m1", "texto": "Ola mundo", "acoes": [], "aviso": None, "confirmacao": None, "opcoes": None, "fontes": []}
     assert main.historico.carregar_recentes() == [
         {"papel": "usuario", "conteudo": "oi"},
         {"papel": "kora", "conteudo": "Ola mundo"},

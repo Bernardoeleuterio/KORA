@@ -27,7 +27,7 @@ globalThis.document = {
     querySelector: () => espera,
     createElement: (tipo) => new Elemento(tipo),
 };
-const { lerFonte, montarFontes, mostrarAndamento, ligarPesquisa } = require("../../frontend/js/pesquisa.js");
+const { lerFonte, montarFontes, mostrarAndamento, ligarPesquisa, oferecerPesquisa } = require("../../frontend/js/pesquisa.js");
 
 const fonte = (n) => ({ titulo: `Página ${n}`, endereco: `https://exemplo.com/${n}`, site: "exemplo.com" });
 
@@ -84,4 +84,22 @@ test("o botao diz se esta ligado, e nao so pela cor", () => {
     ligarPesquisa(false);
     assert.equal(daPagina["botao-pesquisa"].atributos["aria-pressed"], "false");
     assert.equal(daPagina["campo-mensagem"].placeholder, "Escreva para a KORA");
+});
+
+test("cada fonte guarda o numero citado no texto", () => {
+    const itens = montarFontes([fonte(1), { titulo: "x", endereco: "javascript:alert(1)" }, fonte(3)]).todos("li");
+    assert.deepEqual(itens.map((item) => item.value), [1, 3]);
+});
+
+test("o botao so aparece quando o servidor tem a pesquisa, e nunca fica ligado escondido", () => {
+    const botao = daPagina["botao-pesquisa"];
+    oferecerPesquisa(true);
+    assert.equal(botao.hidden, false);
+    ligarPesquisa(true);
+    oferecerPesquisa(false);
+    assert.deepEqual([botao.hidden, botao.atributos["aria-pressed"]], [true, "false"]);
+    ligarPesquisa(true);
+    assert.equal(botao.atributos["aria-pressed"], "false");
+    assert.equal(daPagina["campo-mensagem"].placeholder, "Escreva para a KORA");
+    oferecerPesquisa(true);
 });

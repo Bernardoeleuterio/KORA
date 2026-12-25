@@ -46,6 +46,7 @@ def sem_modelo_reserva_de_verdade(monkeypatch):
     monkeypatch.setattr(modelos, "_descansos", {})
     monkeypatch.setattr(config, "OPENROUTER_API_KEY", "")
     monkeypatch.setattr(config, "OLLAMA_URL", "")
+    monkeypatch.setattr(config, "TAVILY_API_KEY", "")
     monkeypatch.setattr(config, "RESERVA_LE_NOTAS", False)
     for cliente in ("_client_fallback", "_client_fallback_async", "_client_ollama"):
         monkeypatch.setattr(llm, cliente, None)

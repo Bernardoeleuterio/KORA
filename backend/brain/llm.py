@@ -385,20 +385,18 @@ def perguntar(
     raise rodada.erro_final() from causa
 
 
-def perguntar_isolado(
-    pergunta: str, instrucao: str, nomes: list[str], tempo: float, ferramentas: list[types.Tool] | None = None
-) -> types.GenerateContentResponse:
-    """Pergunta sem memoria, historico nem ferramentas da KORA: o modelo so recebe o que esta aqui.
+def perguntar_isolado(pergunta: str, instrucao: str, tempo: float) -> types.GenerateContentResponse:
+    """Pergunta sem memoria, historico nem ferramentas: o modelo so recebe o que esta aqui.
 
-    So tenta os modelos de `nomes`. A fila da conversa fica de fora: um 429 da busca paga a deixaria de lado.
+    Usa a fila da conversa, mas so os modelos do Gemini.
     """
     uso.registrar_chamada()
-    rodada = modelos.Rodada([modelos.Opcao(nome) for nome in nomes], tempo)
+    rodada = modelos.Rodada([o for o in modelos.fila(MODELO_PADRAO) if o.provedor == modelos.GEMINI], tempo)
     causa = None
     while opcao := rodada.proxima():
         try:
             with rodada.prazo():
-                resposta = _perguntar_ao_gemini(opcao.nome, pergunta, instrucao, ferramentas, None, None)
+                resposta = _perguntar_ao_gemini(opcao.nome, pergunta, instrucao, None, None, None)
         except Exception as erro:
             if not rodada.falhou(opcao, erro):
                 raise
