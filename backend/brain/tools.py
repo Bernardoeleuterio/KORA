@@ -19,6 +19,7 @@ from backend.brain import (
     obsidian_tool,
     opcoes,
     pedacos,
+    piloto,
     rotinas,
     silencio,
     resumo_do_dia,
@@ -528,4 +529,6 @@ FERRAMENTAS = [
     listar_rotinas,
     apagar_rotina,
     ver_resumo_do_dia,
+    # So no computador do dono, com KORA_PILOTO=sim; no site, lista vazia.
+    *piloto.ferramentas(),
 ]
