@@ -1,15 +1,8 @@
 // Pesquisa profunda na web: o botao que marca a proxima mensagem, o andamento durante a espera
-// e, embaixo da resposta, as sugestoes de busca do Google e as fontes. A pesquisa em si e do servidor.
+// e as fontes embaixo da resposta. A pesquisa em si e do servidor.
 
 const FONTES_ABERTAS = 3;
 const TEXTO_PENSANDO = "Pensando";
-const MAXIMO_SUGESTOES = 5;
-// Vem antes do HTML do Google, que nao pode ser alterado. A politica (CSP) nao deixa carregar nem enviar
-// nada. `base`: os links dele nao dizem onde abrir. `color-scheme`: sem ele, o fundo do quadro ficaria branco.
-const CABECALHO_SUGESTOES = `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
-<meta name="referrer" content="no-referrer"><meta name="color-scheme" content="dark"><base target="_blank">
-<style>body { margin: 1px; }</style></head><body>`;
 
 const botaoPesquisa = document.getElementById("botao-pesquisa");
 const campoDaPesquisa = document.getElementById("campo-mensagem");
@@ -87,26 +80,4 @@ function montarFontes(fontes) {
     return quadro;
 }
 
-// As regras do Google (https://ai.google.dev/gemini-api/terms) exigem as sugestoes junto da resposta, como
-// vieram e sempre a vista. E HTML de fora: so em iframe isolado, sem script, formulario nem acesso a pagina.
-function montarSugestoes(sugestoes) {
-    const validas = (Array.isArray(sugestoes) ? sugestoes : [])
-        .filter((html) => typeof html === "string" && html.trim())
-        .slice(0, MAXIMO_SUGESTOES);
-    if (!validas.length) return null;
-
-    const grupo = document.createElement("div");
-    grupo.className = "sugestoes-google";
-    validas.forEach((html, indice) => {
-        const quadro = document.createElement("iframe");
-        // O segundo libera a aba que o toque abre: sem ele, a pagina do Google abriria sem funcionar.
-        quadro.setAttribute("sandbox", "allow-popups allow-popups-to-escape-sandbox");
-        quadro.referrerPolicy = "no-referrer";
-        quadro.title = `Sugestões de busca do Google${validas.length > 1 ? ` (${indice + 1} de ${validas.length})` : ""}`;
-        quadro.srcdoc = CABECALHO_SUGESTOES + html;
-        grupo.appendChild(quadro);
-    });
-    return grupo;
-}
-
-if (typeof module !== "undefined") module.exports = { lerFonte, montarFontes, montarSugestoes, mostrarAndamento, ligarPesquisa };
+if (typeof module !== "undefined") module.exports = { lerFonte, montarFontes, mostrarAndamento, ligarPesquisa };

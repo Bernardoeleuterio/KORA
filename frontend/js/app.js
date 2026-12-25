@@ -417,8 +417,6 @@ function adicionarResposta(dados) {
         bolha.appendChild(aviso);
     }
 
-    const sugestoes = montarSugestoes(dados.sugestoes);
-    if (sugestoes) bolha.appendChild(sugestoes);
     const fontes = montarFontes(dados.fontes);
     if (fontes) bolha.appendChild(fontes);
 
