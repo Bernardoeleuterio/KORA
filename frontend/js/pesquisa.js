@@ -33,7 +33,7 @@ function mostrarAndamento(texto) {
 }
 
 function esperaDaResposta() {
-    return pendente && pendente.pesquisar ? "A pesquisa pode levar um minuto" : "Só um instante";
+    return pendente && pendente.pesquisar ? "A pesquisa pode levar um minuto" : "SÃ³ um instante";
 }
 
 // O site mostrado e sempre o do endereco: o texto que veio junto poderia fingir ser outro.
