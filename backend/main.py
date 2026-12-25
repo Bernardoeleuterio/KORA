@@ -17,6 +17,7 @@ from backend.brain import (
     acoes,
     briefing,
     busca_semantica,
+    conectores,
     confirmacao,
     historico,
     imagem,
@@ -50,6 +51,7 @@ FRASES_SIMULTANEAS = 2
 async def ciclo_de_vida(_: FastAPI):
     # Adianta o indice da busca enquanto o usuario ainda esta escrevendo.
     busca_semantica.atualizar_em_segundo_plano()
+    conectores.atualizar_em_segundo_plano()
     yield
 
 
@@ -120,7 +122,7 @@ def _perguntar_ao_gemini(
     # O texto dentro de uma foto e de terceiros: gravar algo a partir dela pede o "sim" do usuario.
     with confirmacao.novo_turno(desconfiar or foto is not None, em_etapas=etapas is not None) as turno:
         try:
-            resposta = llm.perguntar(mensagem, tools=tools.FERRAMENTAS, historico=turnos_anteriores, **extras)
+            resposta = llm.perguntar(mensagem, tools=tools.do_turno(), historico=turnos_anteriores, **extras)
         except Exception as erro:
             # Os modelos sumiram depois de montar um pedido: ainda da para mostra-lo e perguntar.
             so_falta_o_sim = bool(turno.acoes) and isinstance(erro, llm.NenhumModeloRespondeu)

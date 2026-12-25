@@ -10,6 +10,7 @@ from datetime import datetime, timedelta
 from backend.brain import (
     agenda,
     busca_semantica,
+    conectores,
     confirmacao,
     desfazer,
     google_agenda,
@@ -532,3 +533,8 @@ FERRAMENTAS = [
     # So no computador do dono, com KORA_PILOTO=sim; no site, lista vazia.
     *piloto.ferramentas(),
 ]
+
+
+def do_turno() -> list:
+    """As da KORA e as dos conectores do dono, se houver (ver conectores.py). Chame dentro do turno."""
+    return FERRAMENTAS + conectores.ferramentas()
