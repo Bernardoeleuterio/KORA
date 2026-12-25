@@ -355,7 +355,17 @@ def dados_do_painel() -> dict:
 @app.get("/resumo-do-dia", dependencies=[Depends(exigir_token_http)])
 def resumo_de_hoje() -> dict:
     """Compromissos, pendencias e clima de hoje, para o cartao da tela. So le: nao grava no Vault nem chama o Gemini."""
-    return resumo_do_dia.montar()
+    return resumo_do_dia.para_a_tela()
+
+
+@app.post("/resumo-do-dia/clima", dependencies=[Depends(exigir_token_http)])
+def clima_da_tela(corpo: dict) -> dict:
+    """A previsao que a tela buscou porque o servidor nao conseguiu; devolve o resumo ja com ela."""
+    try:
+        resumo_do_dia.guardar_clima(corpo)
+    except ValueError as erro:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(erro)) from erro
+    return resumo_do_dia.para_a_tela()
 
 
 @app.post("/agente/briefing", response_model=RespostaBriefing, dependencies=[Depends(exigir_token_http)])

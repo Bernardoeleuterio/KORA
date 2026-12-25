@@ -8,6 +8,9 @@ class BomDia {
     static COMECO_DO_DIA = 5;
     // Uma tela esquecida aberta reconecta sozinha de madrugada: sem alguem por perto, ela nao fala.
     static PRESENCA_MS = 3 * 60 * 1000;
+    static ESPERA_DO_CLIMA_MS = 5000;
+    // O servidor pode reler a agenda (8 s) antes de devolver o resumo com o clima.
+    static ESPERA_DO_SERVIDOR_MS = 10000;
 
     constructor(token) {
         this.token = token;
@@ -59,7 +62,7 @@ class BomDia {
         try {
             const resposta = await fetch("/resumo-do-dia", { headers: { Authorization: `Bearer ${this.token}` } });
             if (!resposta.ok) throw new Error(`status ${resposta.status}`);
-            const resumo = await resposta.json();
+            const resumo = await this._completarClima(await resposta.json());
             // O relogio do aparelho pode estar errado: quem decide o dia e o servidor.
             if (!pedido && this._jaMostrou(resumo.dia)) return;
             this.diaMostrado = resumo.dia;
@@ -71,6 +74,31 @@ class BomDia {
             if (pedido) adicionarMensagem("Não consegui montar o resumo agora. Tente de novo daqui a pouco.", "sistema");
         } finally {
             this.buscando = false;
+        }
+    }
+
+    // O servico de clima recusa o servidor quando muitos sites dividem o endereco dele; este aparelho consegue.
+    async _completarClima(resumo) {
+        if (!resumo.clima_direto) return resumo;
+        try {
+            const previsao = await fetch(resumo.clima_direto, {
+                credentials: "omit",
+                referrerPolicy: "no-referrer",
+                signal: AbortSignal.timeout(BomDia.ESPERA_DO_CLIMA_MS),
+            });
+            if (!previsao.ok) throw new Error(`status ${previsao.status}`);
+            const resposta = await fetch("/resumo-do-dia/clima", {
+                method: "POST",
+                headers: { Authorization: `Bearer ${this.token}`, "Content-Type": "application/json" },
+                body: JSON.stringify(await previsao.json()),
+                signal: AbortSignal.timeout(BomDia.ESPERA_DO_SERVIDOR_MS),
+            });
+            if (!resposta.ok) throw new Error(`status ${resposta.status}`);
+            return await resposta.json();
+        } catch (erro) {
+            // Sem a mensagem de rede do navegador, que traz as coordenadas no endereco.
+            console.warn("Resumo do dia sem o clima:", erro.name);
+            return resumo;
         }
     }
 

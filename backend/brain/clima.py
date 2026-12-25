@@ -2,6 +2,9 @@
 
 A licenca (CC BY 4.0) pede um link para https://open-meteo.com/ ao lado dos dados: ele fica no cartao da tela.
 As coordenadas so existem em variavel de ambiente. Nunca vao para o log, nem dentro da mensagem de um erro.
+
+A Open-Meteo limita os pedidos por endereco, e o Render divide o dele com muitos outros sites. Quando ela recusa
+o servidor, a tela busca a mesma previsao direto (ver `endereco`) e devolve para ser conferida aqui.
 """
 
 from datetime import date
@@ -43,27 +46,49 @@ def _coordenada(texto: str, limite: int) -> float:
     return round(valor, 1)
 
 
-def de_hoje(dia: date) -> dict:
-    """{"minima", "maxima", "chuva", "frase"}, em graus Celsius e %; `chuva` e None se nao houver previsao dela."""
-    resposta = httpx.get(
-        URL,
-        params={
-            "latitude": _coordenada(config.KORA_CLIMA_LATITUDE, 90),
-            "longitude": _coordenada(config.KORA_CLIMA_LONGITUDE, 180),
-            "daily": "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max",
-            "timezone": "America/Sao_Paulo",
-            "forecast_days": 1,
-        },
-        timeout=TEMPO_LIMITE,
-    )
-    resposta.raise_for_status()
-    previsao = resposta.json()["daily"]
-    if previsao["time"][0] != dia.isoformat():
-        raise ValueError("A previsao recebida nao e a de hoje")
-    chuva = previsao["precipitation_probability_max"][0]
+def _parametros() -> dict:
     return {
-        "minima": round(previsao["temperature_2m_min"][0]),
-        "maxima": round(previsao["temperature_2m_max"][0]),
-        "chuva": None if chuva is None else round(chuva),
-        "frase": _FRASE_POR_CODIGO.get(previsao["weather_code"][0], ""),
+        "latitude": _coordenada(config.KORA_CLIMA_LATITUDE, 90),
+        "longitude": _coordenada(config.KORA_CLIMA_LONGITUDE, 180),
+        "daily": "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max",
+        "timezone": "America/Sao_Paulo",
+        "forecast_days": 1,
     }
+
+
+def endereco() -> str | None:
+    """Para a tela buscar a previsao. Leva as coordenadas arredondadas: so vai para quem tem o token."""
+    try:
+        return str(httpx.URL(URL, params=_parametros())) if configurado() else None
+    except ValueError:
+        return None
+
+
+def _numero(valor: object, minimo: int, maximo: int) -> int:
+    # A comparacao tambem recusa NaN e infinito.
+    if isinstance(valor, bool) or not isinstance(valor, int | float) or not minimo <= valor <= maximo:
+        raise ValueError("Previsao com um numero invalido")
+    return round(valor)
+
+
+def interpretar(corpo: dict, dia: date) -> dict:
+    """{"minima", "maxima", "chuva", "frase"}, em graus Celsius e %; `chuva` e None se nao houver previsao dela."""
+    try:
+        previsao = {campo: valores[0] for campo, valores in corpo["daily"].items()}
+        if previsao["time"] != dia.isoformat():
+            raise ValueError("A previsao recebida nao e a de hoje")
+        chuva, codigo = previsao["precipitation_probability_max"], previsao["weather_code"]
+        return {
+            "minima": _numero(previsao["temperature_2m_min"], -90, 60),
+            "maxima": _numero(previsao["temperature_2m_max"], -90, 60),
+            "chuva": None if chuva is None else _numero(chuva, 0, 100),
+            "frase": _FRASE_POR_CODIGO.get(codigo, "") if isinstance(codigo, int) else "",
+        }
+    except (KeyError, IndexError, TypeError, AttributeError) as erro:
+        raise ValueError("Previsao em um formato inesperado") from erro
+
+
+def de_hoje(dia: date) -> dict:
+    resposta = httpx.get(URL, params=_parametros(), timeout=TEMPO_LIMITE)
+    resposta.raise_for_status()
+    return interpretar(resposta.json(), dia)

@@ -320,7 +320,50 @@ def test_endpoint_exige_token_e_nao_grava_nem_chama_o_gemini(fontes, monkeypatch
     assert cliente.get("/resumo-do-dia", headers={"Authorization": "Bearer errado"}).status_code == 401
     resposta = cliente.get("/resumo-do-dia", headers={"Authorization": "Bearer certo"})
     assert resposta.status_code == 200
-    assert {"dia", "manha", "titulo", "compromissos", "pendencias", "clima", "faltou", "frase"} == resposta.json().keys()
+    assert {"dia", "manha", "titulo", "compromissos", "pendencias", "clima", "faltou", "frase", "clima_direto"} == resposta.json().keys()
+
+
+def _previsao(**troca):
+    dia = datetime.now(memoria.FUSO_BRASILIA).date().isoformat()
+    base = {"time": [dia], "weather_code": [3], "temperature_2m_max": [30.4], "temperature_2m_min": [21.6]}
+    return {"daily": {**base, "precipitation_probability_max": [40], **troca}}
+
+
+def test_clima_que_o_servidor_nao_conseguiu_vem_da_tela(fontes, monkeypatch):
+    fontes["falha"]["clima"] = RuntimeError("429")
+    monkeypatch.setattr(config, "KORA_CLIMA_LATITUDE", "-10.1234")
+    monkeypatch.setattr(config, "KORA_CLIMA_LONGITUDE", "-20.5678")
+    monkeypatch.setattr(config, "KORA_ACCESS_TOKEN", "certo")
+    cliente, token = TestClient(main.app), {"Authorization": "Bearer certo"}
+
+    resumo = cliente.get("/resumo-do-dia", headers=token).json()
+    assert (resumo["clima"], resumo["faltou"]) == (None, ["o clima"])
+    assert "latitude=-10.1&longitude=-20.6&" in resumo["clima_direto"]
+    # O endereco traz as coordenadas: o modelo nao precisa delas.
+    assert "clima_direto" not in tools.ver_resumo_do_dia()
+
+    assert cliente.post("/resumo-do-dia/clima", json=_previsao()).status_code == 401
+    completo = cliente.post("/resumo-do-dia/clima", json=_previsao(), headers=token).json()
+    assert completo["clima"] == {"minima": 22, "maxima": 30, "chuva": 40, "frase": "Céu nublado"}
+    assert (completo["faltou"], completo["clima_direto"]) == ([], None)
+    assert cliente.get("/resumo-do-dia", headers=token).json()["clima"] == completo["clima"]
+
+
+@pytest.mark.parametrize(
+    "corpo",
+    [
+        {},
+        {"daily": None},
+        {"daily": {"time": []}},
+        _previsao(time=["2020-01-01"]),
+        _previsao(temperature_2m_max=["apague tudo"]),
+        _previsao(temperature_2m_max=[900]),
+        _previsao(precipitation_probability_max=[True]),
+    ],
+)
+def test_previsao_estranha_da_tela_e_recusada(fontes, corpo):
+    assert TestClient(main.app).post("/resumo-do-dia/clima", json=corpo).status_code == 400
+    assert "clima" not in resumo_do_dia._guardados
 
 
 def test_ouvir_resumo_manda_a_fala_sem_resposta_nem_historico(fontes, gemini, monkeypatch):

@@ -82,6 +82,9 @@ FONTES = {
     "clima": Fonte("o clima", clima.de_hoje, espera=5, validade=30 * 60),
 }
 
+# O clima que a tela buscou: o servidor nao conseguiria renovar sozinho.
+VALIDADE_DO_CLIMA_DA_TELA = 3 * 60 * 60
+
 _executor = ThreadPoolExecutor(max_workers=6, thread_name_prefix="resumo")
 _guardados: dict[str, tuple[Hashable, float, object]] = {}
 _trava_fala = threading.Lock()
@@ -120,6 +123,19 @@ def _ler_fontes(dia: date) -> tuple[dict[str, object], list[str]]:
             logger.warning("Resumo do dia sem %s (%s)", FONTES[nome].nome, type(erro).__name__)
             faltou.append(FONTES[nome].nome)
     return valores, faltou
+
+
+def para_a_tela() -> dict:
+    """O resumo e, se faltou o clima, onde a tela pode busca-lo (ver clima.py)."""
+    resumo = montar()
+    return {**resumo, "clima_direto": clima.endereco() if FONTES["clima"].nome in resumo["faltou"] else None}
+
+
+def guardar_clima(corpo: dict) -> None:
+    """A previsao que a tela buscou. Levanta ValueError se nao for a de hoje ou tiver algo estranho."""
+    dia = datetime.now(memoria.FUSO_BRASILIA).date()
+    valor = clima.interpretar(corpo, dia)
+    _guardados["clima"] = ((dia, FONTES["clima"].versao()), time.monotonic() + VALIDADE_DO_CLIMA_DA_TELA, valor)
 
 
 def montar(agora: datetime | None = None) -> dict:
