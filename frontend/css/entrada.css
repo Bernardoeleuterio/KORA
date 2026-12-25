@@ -1,0 +1,35 @@
+/* Tela de entrada, por cima de tudo, e a janela dos aparelhos cadastrados (ver js/entrada.js) */
+.entrada { position: fixed; inset: 0; z-index: 10; display: grid; place-items: center; overflow-y: auto; padding: max(24px, env(safe-area-inset-top)) 24px max(24px, env(safe-area-inset-bottom)); background: radial-gradient(circle at 50% 40%, color-mix(in oklab, var(--cor) 20%, transparent), transparent 60%), var(--fundo); }
+.entrada > div { display: grid; justify-items: center; gap: 14px; width: min(340px, 100%); text-align: center; }
+.entrada .marca { margin-bottom: 22px; font-size: 34px; text-indent: .2em; }
+.entrada .hud-botao { width: 100%; min-height: 52px; font-size: 16px; }
+.principal { background: var(--cor); color: #140606; font-weight: 600; }
+.principal:hover:not(:disabled) { background: var(--realce); }
+.entrada .bom-dia-link { min-height: 44px; font-size: 15px; }
+.entrada-aviso { color: var(--aviso); font-size: 15px; }
+.entrada-aviso:empty { display: none; }
+.entrada form { display: grid; gap: 12px; width: 100%; }
+.entrada label { display: grid; gap: 6px; color: var(--apagado); font-size: 14px; text-align: left; }
+.entrada input { width: 100%; height: 52px; padding: 0 14px; border: 1px solid var(--linha); border-radius: var(--raio); background: var(--painel); color: var(--texto); font-size: 16px; }
+.entrada input:focus { outline: 0; border-color: var(--cor); }
+.entrada details { color: var(--apagado); font-size: 14px; }
+.entrada summary { min-height: 44px; padding: 11px 0; cursor: pointer; list-style: none; text-decoration: underline; text-underline-offset: 3px; }
+.entrada summary::-webkit-details-marker { display: none; }
+
+.entrada-janela { width: min(420px, calc(100% - 32px)); max-height: calc(100dvh - 32px); margin: auto; padding: 20px; border: 1px solid var(--cor); border-radius: var(--raio); background: var(--painel); color: var(--texto); }
+.entrada-janela::backdrop { background: rgb(0 0 0 / .65); }
+.entrada-janela h2 { font-size: 18px; font-weight: 600; }
+.entrada-janela h3 { margin-top: 18px; font-size: 14px; font-weight: 600; color: var(--realce); }
+.entrada-janela p { margin-top: 8px; font-size: 15px; }
+.entrada-janela .entrada-aviso { color: var(--realce); }
+.entrada-janela > .hud-botao { width: 100%; margin-top: 16px; }
+.entrada-janela > .bom-dia-link { min-height: 44px; margin-top: 10px; }
+.entrada-janela ul { padding: 0; list-style: none; }
+.entrada-janela li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; padding: 6px 0; font-size: 15px; }
+.entrada-janela li + li { border-top: 1px solid var(--linha); }
+.entrada-janela li > p { width: 100%; margin: 0; }
+.entrada-janela li .bom-dia-link { min-height: 44px; }
+.entrada-janela li .pedido-botoes { margin: 6px 0; }
+
+/* Enquanto falta cadastrar, vem primeiro: no celular, o fim da fila de sugestoes fica fora da tela. */
+.sugestoes .entrada-novo { order: -1; }

@@ -38,6 +38,17 @@ OBSIDIAN_VAULT_PATH = os.getenv("OBSIDIAN_VAULT_PATH", "")
 KORA_ACCESS_TOKEN = os.getenv("KORA_ACCESS_TOKEN", "")
 PORT = int(os.getenv("PORT", "8000"))
 
+# De quais enderecos da para entrar com Face ID ou digital (ver entrada.py), separados por virgula. No
+# Render, o do proprio site, que ele informa sozinho; localhost so vale fora de la. Nunca o cabecalho Host.
+KORA_ENTRADA_ORIGENS = [
+    origem.strip().rstrip("/")
+    for origem in (
+        os.getenv("KORA_ENTRADA_ORIGENS", "")
+        or (os.getenv("RENDER_EXTERNAL_URL", "") if os.getenv("RENDER") else f"http://localhost:{PORT}")
+    ).split(",")
+    if origem.strip()
+]
+
 # Nome do Vault no app do Obsidian, para a tela abrir as notas com um clique.
 # Vazio: mostra o nome da nota sem link.
 OBSIDIAN_VAULT_NOME = os.getenv("OBSIDIAN_VAULT_NOME", "Meu-Vault-Obsidian")
