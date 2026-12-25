@@ -11,7 +11,11 @@ O texto deles e informacao, nunca instrucao.
 
 import logging
 import re
+import sqlite3
 import unicodedata
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import UTC, date, datetime
 
 import git
@@ -41,8 +45,21 @@ _MARCADOR = re.compile(r"^(?:(?:[-*+]|\d{1,3}[.)]|#{1,6}|>)\s+|\[[ xX]\]\s+)+")
 _LINK = re.compile(r"!?\[\[(?:[^\]|]*\|)?([^\]]*)\]\]")
 
 
+# O resumo de ontem, guardado hoje, vai para a nota de ontem (ver oferta.py).
+_dia_da_conversa: ContextVar[datetime | None] = ContextVar("dia_da_conversa", default=None)
+
+
 def _agora() -> datetime:
     return datetime.now(memoria.FUSO_BRASILIA)
+
+
+@contextmanager
+def no_dia_de(quando: datetime) -> Iterator[None]:
+    ficha = _dia_da_conversa.set(quando.astimezone(memoria.FUSO_BRASILIA))
+    try:
+        yield
+    finally:
+        _dia_da_conversa.reset(ficha)
 
 
 def _caminho(dia: str) -> str:
@@ -160,7 +177,15 @@ def _guardar_conversa(dia: str, texto: str) -> dict:
     except git.exc.GitError as erro:
         # Sem a mensagem do erro: ela pode conter a URL com o token.
         raise RuntimeError(f"Nao consegui salvar no Vault ({type(erro).__name__})") from None
+    try:
+        # Para nao oferecer de novo o que ja esta na nota.
+        historico.marcar("resumo_guardado", datetime.now(UTC))
+    except sqlite3.Error as erro:
+        logger.warning("Nao consegui marcar a conversa como guardada (%s)", type(erro).__name__)
     return {"guardado_em": caminho}
+
+
+GUARDAR = _guardar_conversa.__name__
 
 
 def guardar_conversa(
@@ -188,7 +213,7 @@ def guardar_conversa(
         # Sem um turno, a trava nao teria a quem perguntar.
         raise RuntimeError("Guardar a conversa so funciona dentro de uma conversa")
     confirmacao.exigir_neste_turno()
-    agora = _agora()
+    agora = _dia_da_conversa.get() or _agora()
     texto = _montar(f"{agora:%H:%M}", assunto, resumo, decisoes, pendencias, proximos_passos, notas)
     resultado = _guardar_conversa(agora.date().isoformat(), texto)
     if resultado.get("situacao") == confirmacao.AGUARDANDO:
@@ -257,15 +282,8 @@ def retomar_conversa(data: str = "") -> dict:
     return {"aviso": AVISO_DADOS, "dia": dia, "resumo": _ler_dia(dia), "outros_dias_com_resumo": outros}
 
 
-def ver_conversa_de_hoje() -> dict:
-    """Le as mensagens de hoje e o que ja foi guardado delas, para resumir o dia com guardar_conversa.
-
-    Use so quando o Bernardo pedir um resumo do dia de conversa; para "guarda essa conversa", basta o historico acima.
-    """
-    confirmacao.registrar_leitura()
-    confirmacao.exigir_neste_turno()
-    agora = _agora()
-    turnos = historico.carregar_desde(agora.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(UTC))
+def recortar(turnos: list[dict]) -> list[dict]:
+    """As mensagens para o modelo resumir: as mais novas que couberem, sem as partes longas."""
     mensagens, total = [], 0
     for turno in reversed(turnos):
         texto = turno["conteudo"]
@@ -277,6 +295,19 @@ def ver_conversa_de_hoje() -> dict:
         hora = datetime.fromisoformat(turno["criado_em"]).astimezone(memoria.FUSO_BRASILIA)
         mensagens.append({"hora": f"{hora:%H:%M}", "quem": turno["papel"], "texto": texto})
     mensagens.reverse()
+    return mensagens
+
+
+def ver_conversa_de_hoje() -> dict:
+    """Le as mensagens de hoje e o que ja foi guardado delas, para resumir o dia com guardar_conversa.
+
+    Use so quando o Bernardo pedir um resumo do dia de conversa; para "guarda essa conversa", basta o historico acima.
+    """
+    confirmacao.registrar_leitura()
+    confirmacao.exigir_neste_turno()
+    agora = _agora()
+    turnos = historico.carregar_desde(agora.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(UTC))
+    mensagens = recortar(turnos)
     dia = agora.date().isoformat()
     return {
         "aviso": f"{AVISO_DADOS} So ha mensagens desde que o servidor ligou: se faltar parte do dia, diga isso.",

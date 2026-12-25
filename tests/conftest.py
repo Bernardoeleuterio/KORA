@@ -16,6 +16,7 @@ from backend.brain import (  # noqa: E402
     lembretes,
     llm,
     modelos,
+    oferta,
     silencio,
 )
 
@@ -78,6 +79,11 @@ def sem_conectores(monkeypatch):
     monkeypatch.setattr(config, "KORA_CONECTORES", "")
     monkeypatch.setattr(config, "KORA_CONECTORES_ARQUIVO", "")
     monkeypatch.setattr(conectores, "_estados", None)
+
+
+@pytest.fixture(autouse=True)
+def sem_oferta_na_tela(monkeypatch):
+    monkeypatch.setattr(oferta, "_dona", None)
 
 
 @pytest.fixture(autouse=True)

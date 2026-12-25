@@ -26,6 +26,7 @@ from backend.brain import (
     lembretes,
     llm,
     modelos,
+    oferta,
     opcoes,
     painel,
     pesquisa,
@@ -237,6 +238,14 @@ def _pesquisar(mensagem: str, foto: imagem.Foto | None, falada: bool) -> Respost
     )
 
 
+def _guardar_resumo() -> Resposta:
+    """O toque em "Guardar" no aviso da tela: so monta o pedido, que ainda espera o "sim" (ver oferta.py)."""
+    pedido = oferta.montar_pedido()
+    if isinstance(pedido, str):
+        return Resposta(texto=pedido)
+    return Resposta(texto=pedido.pergunta(), confirmacao=pedido.para_tela())
+
+
 def _depois_do_sim(decisao: confirmacao.Decisao) -> Resposta:
     # So ha resultado de pesquisa aqui se era ela que esperava o "sim".
     feita = next((r for _, _, r in decisao.feitas if isinstance(r, pesquisa.Resultado)), None)
@@ -256,11 +265,12 @@ def _responder(
     foto: imagem.Foto | None = None,
     falada: bool = False,
     pesquisar: bool = False,
+    guardar: bool = False,
 ) -> Resposta:
     """Responde a mensagem e salva os dois turnos.
 
     `escolha` e o botao de um pedido de confirmacao; `opcao`, o de uma resposta sugerida;
-    `pesquisar` faz a pesquisa na web em vez de perguntar ao modelo.
+    `pesquisar` faz a pesquisa na web em vez de perguntar ao modelo; `guardar` monta o resumo da conversa.
     """
     pesquisar = pesquisar and escolha is None
     if foto and not pesquisar and not mensagem.strip():
@@ -269,16 +279,21 @@ def _responder(
     if pesquisar:
         registro = f"{pesquisa.MARCA_PEDIDO} {registro}"
     # Com a marca, "sim" junto de uma foto nova ou de uma pesquisa nunca confirma um pedido anterior.
+    recusou_resumo = opcao is None and oferta.recusou(registro, escolha)
     decisao = confirmacao.decidir(registro, escolha, opcao)
     if decisao.texto is not None:
         resposta = _depois_do_sim(decisao)
     elif pesquisar:
         resposta = _pesquisar(mensagem, foto, falada)
+    elif guardar:
+        resposta = _guardar_resumo()
     else:
         resposta = _perguntar_ao_gemini(mensagem, decisao.desconfiar, foto, falada)
     historico.salvar_turno("usuario", registro)
     marca = f"{pesquisa.MARCA_HISTORICO}\n" if resposta.fontes else ""
     historico.salvar_turno("kora", f"{marca}{resposta.texto}")
+    if recusou_resumo:
+        oferta.dispensar()
     return resposta
 
 
@@ -385,6 +400,8 @@ async def _atender(websocket: WebSocket, dados: dict, falas: dict[str, asyncio.T
                 raise imagem.FotoInvalida(imagem.FOTO_PERDIDA)
             foto = imagem.ler(dados.get("foto"))
             _telas[id_mensagem] = websocket
+            if id_mensagem not in _respostas:
+                await _retirar_oferta(websocket)
             with pesquisa.avisando(_avisar_tela(id_mensagem)):
                 tarefa = _responder_uma_vez(
                     id_mensagem,
@@ -394,6 +411,7 @@ async def _atender(websocket: WebSocket, dados: dict, falas: dict[str, asyncio.T
                     foto=foto,
                     falada=bool(dados.get("falada")),
                     pesquisar=dados.get("pesquisar") is True,
+                    guardar=dados.get("guardar_resumo") is True,
                 )
             tarefa.add_done_callback(lambda _: _andamentos.pop(id_mensagem, None))
             # So ha um texto aqui se esta conexao pegou a resposta no meio.
@@ -418,6 +436,34 @@ async def _atender(websocket: WebSocket, dados: dict, falas: dict[str, asyncio.T
             del _telas[id_mensagem]
 
 
+async def _retirar_oferta(desta: WebSocket) -> None:
+    """Tira o aviso de guardar a conversa da outra tela em que ele estiver; `desta` tira o dela sozinha."""
+    tela = oferta.retirar()
+    if tela is None or tela is desta:
+        return
+    try:
+        await tela.send_json({"tipo": "oferta", "oferecer": False})
+    except (WebSocketDisconnect, RuntimeError):
+        logger.info("A tela do aviso ja tinha fechado")
+
+
+async def _tratar_oferta(websocket: WebSocket, dados: dict, _: dict[str, asyncio.Task]) -> None:
+    """O aviso de guardar a conversa: a tela pergunta se deve mostrar, ou conta que ele nao quis."""
+    try:
+        if dados["tipo"] == "dispensar_oferta":
+            await run_in_threadpool(oferta.dispensar, str(dados.get("ate")))
+            await _retirar_oferta(websocket)
+            return
+        respondendo = any(not tarefa.done() for tarefa in _respostas.values())
+        resposta = await run_in_threadpool(oferta.avaliar, dados.get("motivo"), websocket, respondendo)
+        await websocket.send_json({"tipo": "oferta", **resposta})
+    except (WebSocketDisconnect, RuntimeError):
+        logger.info("Conexao fechada antes de responder sobre o aviso")
+    except Exception as erro:
+        # Um aviso a menos nao pode atrapalhar a conversa.
+        logger.warning("Nao consegui conferir se ha conversa sem resumo (%s)", type(erro).__name__)
+
+
 async def _falar_resumo(websocket: WebSocket, dados: dict, falas: dict[str, asyncio.Task]) -> None:
     """Manda so a fala do resumo do dia: o texto ja esta no cartao da tela, e nada entra no historico."""
     id_mensagem = str(dados.get("id") or uuid.uuid4())
@@ -433,6 +479,10 @@ async def _falar_resumo(websocket: WebSocket, dados: dict, falas: dict[str, asyn
         await websocket.send_json({"tipo": "fala", "id": id_mensagem, "ordem": 0, "fim": True, "texto": "", "audio": ""})
     finally:
         falas.pop(id_mensagem, None)
+
+
+# O resto e mensagem da conversa.
+_ATENDENTES = {"ouvir_resumo": _falar_resumo, "oferta": _tratar_oferta, "dispensar_oferta": _tratar_oferta}
 
 
 @app.get("/health")
@@ -521,6 +571,7 @@ async def chat_websocket(websocket: WebSocket, token: str | None = Query(default
         return
 
     ola = {"tipo": "ola", "servidor": ID_SERVIDOR, "pesquisa": pesquisa.disponivel()}
+    ola["oferta_apos"] = oferta.PARADA_SEGUNDOS
     if agentes.ligado():
         ola["agentes"] = True
     await websocket.send_json(ola)
@@ -541,7 +592,7 @@ async def chat_websocket(websocket: WebSocket, token: str | None = Query(default
                 if fala := falas.get(str(dados.get("id"))):
                     fala.cancel()
                 continue
-            atender = _falar_resumo if dados.get("tipo") == "ouvir_resumo" else _atender
+            atender = _ATENDENTES.get(dados.get("tipo"), _atender)
             atendimento = asyncio.create_task(atender(websocket, dados, falas))
             atendimentos.add(atendimento)
             atendimento.add_done_callback(atendimentos.discard)

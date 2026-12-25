@@ -1,0 +1,5 @@
+/* Aviso para guardar o resumo da conversa: discreto, sem a cor de alerta do pedido de confirmacao */
+.oferta { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding: 10px 14px; border: 1px solid var(--linha); border-radius: var(--raio); }
+.oferta p { flex: 1 1 14rem; font-size: 15px; color: var(--apagado); }
+.oferta .hud-botao { border-color: var(--linha); font-weight: 400; }
+.oferta .pedido-botoes .hud-botao:first-child { border-color: var(--cor); background: none; color: var(--texto); font-weight: 400; }

@@ -73,3 +73,29 @@ def carregar_desde(inicio: datetime, camada: str = CAMADA_CONVERSA, caminho_banc
             (camada, inicio.isoformat()),
         ).fetchall()
     return [{"papel": papel, "conteudo": conteudo, "criado_em": criado_em} for papel, conteudo, criado_em in linhas]
+
+
+def carregar_com_horario(limite: int, camada: str = CAMADA_CONVERSA, caminho_banco: str | None = None) -> list[dict]:
+    """As `limite` mensagens mais recentes, em ordem cronologica e com o horario."""
+    with _conectar(caminho_banco) as conexao:
+        linhas = conexao.execute(
+            "SELECT papel, conteudo, criado_em FROM historico WHERE camada = ? ORDER BY id DESC LIMIT ?", (camada, limite)
+        ).fetchall()
+    return [{"papel": papel, "conteudo": conteudo, "criado_em": quando} for papel, conteudo, quando in reversed(linhas)]
+
+
+_CRIAR_MARCAS = "CREATE TABLE IF NOT EXISTS marcas (nome TEXT PRIMARY KEY, ate TEXT NOT NULL)"
+
+
+def marcar(nome: str, ate: datetime, caminho_banco: str | None = None) -> None:
+    """Anota ate que horario do historico algo ja foi resolvido (ver oferta.py). So o horario, sem texto."""
+    with _conectar(caminho_banco) as conexao:
+        conexao.execute(_CRIAR_MARCAS)
+        conexao.execute("INSERT OR REPLACE INTO marcas (nome, ate) VALUES (?, ?)", (nome, ate.isoformat()))
+
+
+def ler_marca(nome: str, caminho_banco: str | None = None) -> datetime | None:
+    with _conectar(caminho_banco) as conexao:
+        conexao.execute(_CRIAR_MARCAS)
+        linha = conexao.execute("SELECT ate FROM marcas WHERE nome = ?", (nome,)).fetchone()
+    return datetime.fromisoformat(linha[0]) if linha else None

@@ -70,7 +70,7 @@ let semRede = !navigator.onLine;
 // Mensagem ainda sem resposta: {id, mensagem, foto, voz, falada, servidor, criadaEm, confirmacao, opcao, pesquisar}.
 // `servidor` e o processo que a recebeu (null enquanto nao foi enviada);
 // `confirmacao` e o botao tocado em um pedido, e `opcao` marca o toque em um botao
-// de resposta. `pesquisar` pede a pesquisa na web (ver pesquisa.js). Fica tambem no localStorage, para sobreviver ao app fechado; a foto
+// de resposta. `guardar_resumo`: ver oferta.js. `pesquisar` pede a pesquisa na web (ver pesquisa.js). Fica tambem no localStorage, para sobreviver ao app fechado; a foto
 // nao cabe la, e so fica anotado (`foto_perdida`) que havia uma.
 let pendente = null;
 
@@ -108,6 +108,31 @@ const agente = new AgenteNaTela(tokenDeAcesso, (quadro) => {
     bolha.appendChild(quadro);
     chat.scrollTop = chat.scrollHeight;
     return bolha;
+});
+const oferta = new OfertaDeResumo({
+    enviar(dados) {
+        if (!conectado || socket.readyState !== WebSocket.OPEN) return false;
+        socket.send(JSON.stringify(dados));
+        return true;
+    },
+    guardar: () => enviarMensagem(PEDIDO_DE_RESUMO, { guardarResumo: true }),
+    ocupada: () =>
+        Boolean(pendente || fala || escutando || conversa.ativa || tokenRecusado) ||
+        chat.querySelector(".pedido button:enabled") !== null ||
+        Boolean(agente.tarefa && agente.tarefa.estado in ANDAMENTO_DO_AGENTE),
+    colocar(quadro) {
+        // Quem esta lendo mais acima continua onde estava.
+        const altura = chat.scrollTop;
+        const noFim = chat.scrollHeight - altura - chat.clientHeight < 40;
+        const bolha = adicionarMensagem("", "kora");
+        bolha.appendChild(quadro);
+        chat.scrollTop = noFim ? chat.scrollHeight : altura;
+        return () => {
+            bolha.remove();
+            // Era so o aviso: no celular, o relogio volta.
+            if (!chat.querySelector(".mensagem")) document.documentElement.classList.remove("com-conversa");
+        };
+    },
 });
 
 // Fala da KORA, que chega frase por frase: {id, fila, frase, tocando, comecou, completa}.
@@ -603,9 +628,11 @@ function enviarPendente() {
     }
     pendente.servidor = idDoServidor;
     guardarPendente();
-    const { id, mensagem, voz, falada, confirmacao, opcao, foto_perdida, pesquisar } = pendente;
+    const { id, mensagem, voz, falada, confirmacao, opcao, foto_perdida, pesquisar, guardar_resumo } = pendente;
     const foto = pendente.foto ? fotoEmBase64(pendente.foto) : undefined;
-    socket.send(JSON.stringify({ id, mensagem, foto, foto_perdida, voz, falada, confirmacao, opcao, pesquisar }));
+    socket.send(
+        JSON.stringify({ id, mensagem, foto, foto_perdida, voz, falada, confirmacao, opcao, pesquisar, guardar_resumo })
+    );
 }
 
 // Chamado pela tela de entrada. Se o servidor recusar, ela volta.
@@ -682,6 +709,7 @@ function receber(conteudo) {
         enviarPendente();
         bomDia.aoAbrir();
         entrada.aoConectar(tokenDeAcesso);
+        oferta.aoConectar(dados.oferta_apos);
         atualizarOrbe();
     } else if (dados.tipo === "resposta") {
         if (!pendente || dados.id !== pendente.id) return;
@@ -705,6 +733,8 @@ function receber(conteudo) {
     } else if (dados.tipo === "erro") {
         if (pendente && dados.id === pendente.id) concluirPendente();
         adicionarMensagem(`Erro: ${dados.mensagem}`, "sistema");
+    } else if (dados.tipo === "oferta") {
+        oferta.receber(dados);
     } else if (dados.tipo === "fala") {
         receberFala(dados);
     } else if (dados.tipo === "aviso") {
@@ -742,6 +772,7 @@ document.addEventListener("visibilitychange", () => {
     if (document.hidden) return;
     verificarConexao();
     painel.atualizarSeVelho();
+    oferta.aoVoltar();
 });
 window.addEventListener("online", () => {
     semRede = false;
@@ -755,6 +786,9 @@ window.addEventListener("offline", () => {
 window.addEventListener("pageshow", (evento) => {
     if (evento.persisted) verificarConexao();
 });
+["pointerdown", "keydown", "wheel", "touchmove"].forEach((tipo) =>
+    document.addEventListener(tipo, () => oferta.uso(), { passive: true })
+);
 // So enquanto ha resposta ou fala a caminho: um ping constante impediria o Render de hibernar.
 setInterval(() => {
     if ((pendente || (fala && !fala.completa)) && conectado && !document.hidden) verificarConexao();
@@ -765,9 +799,10 @@ function novoId() {
     return crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
 
-function enviarMensagem(mensagem, { confirmacao = null, opcao = null, foto = null } = {}) {
+function enviarMensagem(mensagem, { confirmacao = null, opcao = null, foto = null, guardarResumo = false } = {}) {
     if ((!mensagem && !foto) || pendente || tokenRecusado || fotoEmPreparo) return false;
-    const tocouEmBotao = Boolean(confirmacao || opcao);
+    const tocouEmBotao = Boolean(confirmacao || opcao || guardarResumo);
+    oferta.falou();
     // Tocar em um botao no meio de uma conversa por voz nao encerra a conversa.
     const continuaPorVoz = mensagemFalada || (tocouEmBotao && conversaPorVoz);
     pararFala();
@@ -791,6 +826,8 @@ function enviarMensagem(mensagem, { confirmacao = null, opcao = null, foto = nul
         // O toque em um botao so responde a uma pergunta dela: a pesquisa fica para a mensagem seguinte.
         // Sem pesquisa, o campo nem vai.
         pesquisar: (pesquisaLigada && !tocouEmBotao) || undefined,
+        // O toque em "Guardar" no aviso da conversa (ver oferta.js): so pede o texto, que ainda espera o sim.
+        guardar_resumo: guardarResumo || undefined,
     };
     if (pendente.pesquisar) ligarPesquisa(false);
     guardarPendente();
