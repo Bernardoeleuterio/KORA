@@ -27,7 +27,7 @@ globalThis.document = {
     querySelector: () => espera,
     createElement: (tipo) => new Elemento(tipo),
 };
-const { lerFonte, montarFontes, mostrarAndamento, ligarPesquisa } = require("../../frontend/js/pesquisa.js");
+const { lerFonte, montarFontes, montarSugestoes, mostrarAndamento, ligarPesquisa } = require("../../frontend/js/pesquisa.js");
 
 const fonte = (n) => ({ titulo: `Página ${n}`, endereco: `https://exemplo.com/${n}`, site: "exemplo.com" });
 
@@ -66,6 +66,26 @@ test("lista curta ja vem aberta, e a longa, recolhida", () => {
     const longa = montarFontes([1, 2, 3, 4].map(fonte));
     assert.equal(longa.open, false);
     assert.equal(longa.todos("summary")[0].textContent, "Fontes (4)");
+});
+
+test("sugestoes do Google so em quadro isolado, sem mudar o HTML", () => {
+    const html = '<style>.chip{color:red}</style><a class="chip" href="https://www.google.com/search?q=a">a</a><script>x()</script>';
+    const [quadro] = montarSugestoes([html]).filhos;
+    assert.equal(quadro.tipo, "iframe");
+    assert.equal(quadro.atributos.sandbox, "allow-popups allow-popups-to-escape-sandbox");
+    assert.equal(quadro.referrerPolicy, "no-referrer");
+    assert.equal(quadro.title, "Sugestões de busca do Google");
+    assert.ok(quadro.srcdoc.endsWith(html));
+    const [cabecalho] = quadro.srcdoc.split(html);
+    assert.match(cabecalho, /Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'"/);
+    assert.match(cabecalho, /<base target="_blank">/);
+});
+
+test("sem sugestoes, nada aparece, e no maximo cinco", () => {
+    for (const nada of [undefined, null, [], "<b>x</b>", {}, ["", "  ", 3, null]]) assert.equal(montarSugestoes(nada), null);
+    const quadros = montarSugestoes(Array(7).fill("<b>x</b>")).filhos;
+    assert.equal(quadros.length, 5);
+    assert.equal(quadros[1].title, "Sugestões de busca do Google (2 de 5)");
 });
 
 test("andamento troca o Pensando e volta", () => {

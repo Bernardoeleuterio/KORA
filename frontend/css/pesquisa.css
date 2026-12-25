@@ -1,4 +1,4 @@
-/* Pesquisa na web: botao ao lado do campo e fontes embaixo da resposta */
+/* Pesquisa na web: botao ao lado do campo, sugestoes do Google e fontes embaixo da resposta */
 #campo-mensagem {
     text-overflow: ellipsis;
 }
@@ -7,6 +7,15 @@
     color: var(--texto);
     background: color-mix(in oklab, var(--cor) 32%, transparent);
     box-shadow: inset 0 0 0 1.5px var(--cor);
+}
+
+/* A pagina nao consegue medir o quadro isolado: esta e a altura da faixa que o Google desenha. */
+.sugestoes-google iframe {
+    display: block;
+    width: 100%;
+    height: 52px;
+    margin-top: 10px;
+    border: 0;
 }
 
 .fontes {
