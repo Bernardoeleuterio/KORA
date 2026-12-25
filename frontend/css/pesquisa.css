@@ -1,0 +1,104 @@
+/* Pesquisa na web: botao ao lado do campo e fontes embaixo da resposta */
+#campo-mensagem {
+    text-overflow: ellipsis;
+}
+
+#botao-pesquisa[aria-pressed="true"] {
+    color: var(--texto);
+    background: color-mix(in oklab, var(--cor) 32%, transparent);
+    box-shadow: inset 0 0 0 1.5px var(--cor);
+}
+
+.fontes {
+    margin-top: 10px;
+    font-size: 14px;
+}
+
+.fontes summary {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: fit-content;
+    min-height: 44px;
+    color: var(--apagado);
+    cursor: pointer;
+    list-style: none;
+}
+
+.fontes summary::-webkit-details-marker {
+    display: none;
+}
+
+.fontes summary::after {
+    content: "▸";
+}
+
+.fontes[open] summary::after {
+    content: "▾";
+}
+
+.fontes summary:hover {
+    color: var(--texto);
+}
+
+.fontes ol {
+    list-style: none;
+    padding: 0;
+}
+
+.fontes li + li {
+    border-top: 1px solid var(--linha);
+}
+
+.fontes a {
+    display: block;
+    padding: 8px 0;
+    line-height: 1.4;
+    color: inherit;
+    text-decoration: none;
+}
+
+.fontes a :is(strong, span) {
+    display: block;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+}
+
+.fontes a strong {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    font-weight: 400;
+    font-size: 15px;
+    color: var(--realce);
+}
+
+.fontes a span {
+    color: var(--apagado);
+}
+
+.fontes a:hover strong {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+}
+
+/* Com mais um botao, o campo ficaria sem espaco no celular e na janela estreita do computador */
+@media (max-width: 599px) {
+    .formulario {
+        gap: 0;
+    }
+
+    .formulario .botao:not(.botao-mic) {
+        width: 42px;
+    }
+}
+
+@media (min-width: 960px) and (max-width: 1100px) {
+    .formulario {
+        gap: 0;
+    }
+
+    .formulario .botao {
+        width: 36px;
+    }
+}

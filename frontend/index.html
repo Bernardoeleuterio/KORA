@@ -25,6 +25,7 @@
     <link rel="stylesheet" href="css/ligacao.css" />
     <link rel="stylesheet" href="css/mostrar-tela.css" />
     <link rel="stylesheet" href="css/avisos.css" />
+    <link rel="stylesheet" href="css/pesquisa.css" />
 </head>
 <body>
     <div class="hud">
@@ -131,6 +132,9 @@
                 <button type="button" id="botao-tela" class="botao" title="Mostrar a tela: tira um print para você conferir e enviar" aria-label="Mostrar a tela" hidden>
                     <svg class="icone" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 5h17v11h-17zM9 20h6M12 16v4" /></svg>
                 </button>
+                <button type="button" id="botao-pesquisa" class="botao" title="Pesquisar na web: vale para a próxima mensagem" aria-label="Pesquisar na web a próxima mensagem" aria-pressed="false">
+                    <svg class="icone" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5a8.5 8.5 0 1 1 0 17 8.5 8.5 0 0 1 0-17zM3.5 12h17M12 3.5c5 5 5 12 0 17M12 3.5c-5 5-5 12 0 17" /></svg>
+                </button>
                 <input type="text" id="campo-mensagem" placeholder="Escreva para a KORA" aria-label="Mensagem para a KORA" autocomplete="off" enterkeyhint="send" />
                 <button type="submit" class="botao" aria-label="Enviar">
                     <svg class="icone" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V4.500M5.5 11 12 4.5 18.5 11" /></svg>
@@ -163,6 +167,7 @@
     <script src="js/conversa.js"></script>
     <script src="js/ligacao.js"></script>
     <script src="js/mostrar-tela.js"></script>
+    <script src="js/pesquisa.js"></script>
     <script src="js/app.js"></script>
 </body>
 </html>

@@ -76,10 +76,10 @@ let temporizadorReconexao = null;
 let temporizadorPong = null;
 let semRede = !navigator.onLine;
 
-// Mensagem ainda sem resposta: {id, mensagem, foto, voz, falada, servidor, criadaEm, confirmacao, opcao}.
+// Mensagem ainda sem resposta: {id, mensagem, foto, voz, falada, servidor, criadaEm, confirmacao, opcao, pesquisar}.
 // `servidor` e o processo que a recebeu (null enquanto nao foi enviada);
 // `confirmacao` e o botao tocado em um pedido, e `opcao` marca o toque em um botao
-// de resposta. Fica tambem no localStorage, para sobreviver ao app fechado; a foto
+// de resposta. `pesquisar` pede a pesquisa na web (ver pesquisa.js). Fica tambem no localStorage, para sobreviver ao app fechado; a foto
 // nao cabe la, e so fica anotado (`foto_perdida`) que havia uma.
 let pendente = null;
 
@@ -157,7 +157,7 @@ function atualizarOrbe() {
         falando: fala && fala.frase,
         ouvindo: "Pode falar",
         pensando: conectado
-            ? "Só um instante"
+            ? esperaDaResposta()
             : semRede
               ? "Guardei sua mensagem e envio quando a internet voltar"
               : "Assim que eu acordar, respondo",
@@ -417,6 +417,9 @@ function adicionarResposta(dados) {
         bolha.appendChild(aviso);
     }
 
+    const fontes = montarFontes(dados.fontes);
+    if (fontes) bolha.appendChild(fontes);
+
     if (dados.acoes && dados.acoes.length) {
         const lista = document.createElement("ul");
         lista.className = "acoes";
@@ -500,6 +503,8 @@ function mostrarDesconexao() {
     // Com a conversa aberta no celular, este e o unico lugar que explica a espera.
     const semInternet = pendente ? "Sem internet. Já guardei" : "Sem internet";
     mostrarStatus(semRede ? semInternet : reconectando);
+    // O andamento parou de chegar: o ultimo ja nao vale.
+    mostrarAndamento("");
     atualizarOrbe();
 }
 
@@ -528,6 +533,7 @@ function guardarPendente() {
 
 function concluirPendente() {
     pendente = null;
+    mostrarAndamento("");
     guardarPendente();
     atualizarEntrada();
     atualizarOrbe();
@@ -535,12 +541,13 @@ function concluirPendente() {
 
 // Desiste de enviar e devolve o texto ao campo, para a pessoa decidir.
 function devolverPendente(aviso) {
-    const { mensagem, confirmacao, foto } = pendente;
+    const { mensagem, confirmacao, foto, pesquisar } = pendente;
     concluirPendente();
     if (foto && !fotoEscolhida) anexarFoto(foto);
     // Um "Pode fazer" solto no campo nao teria mais a que responder.
     if (!confirmacao && !campoMensagem.value) {
         campoMensagem.value = mensagem;
+        if (pesquisar) ligarPesquisa(true);
         guardarRascunho();
     }
     adicionarMensagem(aviso, "sistema");
@@ -598,9 +605,9 @@ function enviarPendente() {
     }
     pendente.servidor = idDoServidor;
     guardarPendente();
-    const { id, mensagem, voz, falada, confirmacao, opcao, foto_perdida } = pendente;
+    const { id, mensagem, voz, falada, confirmacao, opcao, foto_perdida, pesquisar } = pendente;
     const foto = pendente.foto ? fotoEmBase64(pendente.foto) : undefined;
-    socket.send(JSON.stringify({ id, mensagem, foto, foto_perdida, voz, falada, confirmacao, opcao }));
+    socket.send(JSON.stringify({ id, mensagem, foto, foto_perdida, voz, falada, confirmacao, opcao, pesquisar }));
 }
 
 function conectar() {
@@ -677,6 +684,10 @@ function receber(conteudo) {
         // A KORA pode ter mexido na agenda ou nas notas.
         if (dados.acoes && dados.acoes.length) painel.atualizar();
         orbe.pulso();
+    } else if (dados.tipo === "andamento") {
+        if (!pendente || dados.id !== pendente.id) return;
+        mostrarAndamento(dados.texto);
+        atualizarOrbe();
     } else if (dados.tipo === "erro") {
         if (pendente && dados.id === pendente.id) concluirPendente();
         adicionarMensagem(`Erro: ${dados.mensagem}`, "sistema");
@@ -763,7 +774,11 @@ function enviarMensagem(mensagem, { confirmacao = null, opcao = null, foto = nul
         criadaEm: Date.now(),
         confirmacao,
         opcao,
+        // O toque em um botao so responde a uma pergunta dela: a pesquisa fica para a mensagem seguinte.
+        // Sem pesquisa, o campo nem vai.
+        pesquisar: (pesquisaLigada && !tocouEmBotao) || undefined,
     };
+    if (pendente.pesquisar) ligarPesquisa(false);
     guardarPendente();
     atualizarEntrada();
     atualizarOrbe();
