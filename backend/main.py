@@ -444,6 +444,10 @@ def chat(corpo: MensagemChat) -> RespostaChat:
     except imagem.FotoInvalida as erro:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(erro)) from erro
     texto = resposta.texto
+    if resposta.confirmacao:
+        # Aqui nao ha o quadro do pedido: o "sim" precisa vir depois de ler tudo.
+        detalhes = [d for acao in resposta.confirmacao["acoes"] for d in acao["detalhes"]]
+        texto += "".join(f"\n\n{detalhe['rotulo']}: {detalhe['valor']}" for detalhe in detalhes)
     if resposta.fontes:
         linhas = (f"{n}. {fonte['site']}: {fonte['endereco']}" for n, fonte in enumerate(resposta.fontes, 1))
         texto += "\n\nFontes:\n" + "\n".join(linhas)

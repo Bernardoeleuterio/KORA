@@ -3,7 +3,7 @@
 from urllib.parse import quote
 
 from backend import config
-from backend.brain import conectores, confirmacao, lembretes, opcoes, piloto, rotinas
+from backend.brain import conectores, confirmacao, conversas, lembretes, opcoes, piloto, rotinas
 
 MAX_NOTAS_POR_BUSCA = 5
 
@@ -43,6 +43,14 @@ def descrever(nome: str, args: dict, resultado: object) -> list[dict]:
         return [_acao("📅", "Consultou a agenda")]
     if nome == "ver_resumo_do_dia":
         return [_acao("☀️", "Montou o resumo do dia")]
+    if nome == "_guardar_conversa" and isinstance(resultado, dict):
+        return [_acao("📝", "Guardou o resumo da conversa", resultado["guardado_em"])]
+    if nome == "retomar_conversa":
+        if isinstance(resultado, dict) and (dia := resultado.get("dia")):
+            return [_acao("🕘", f"Releu o resumo da conversa de {dia[8:]}/{dia[5:7]}", f"{conversas.PASTA}/{dia}.md")]
+        return []
+    if nome == "ver_conversa_de_hoje":
+        return [_acao("🕘", "Releu a conversa de hoje")]
     if nome == "criar_evento_agenda":
         junto = isinstance(resultado, dict) and resultado.get("conflitos")
         return [_acao("📅", f"Criou o evento {args.get('titulo', '')}{', junto com outro compromisso' if junto else ''}")]

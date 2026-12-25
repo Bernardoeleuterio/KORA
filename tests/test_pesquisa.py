@@ -501,8 +501,9 @@ LEITURAS = {
     "buscar_notas_por_nome": ["a"], "buscar_notas_por_conteudo": ["a"], "buscar_notas_por_significado": ["a"],
     "listar_eventos_agenda": [], "buscar_horarios_livres": ["2026-08-13"], "ver_ultimas_mudancas": [],
     "desfazer_ultima_mudanca": [], "listar_lembretes": [], "listar_rotinas": [], "ver_resumo_do_dia": [],
+    "retomar_conversa": [], "ver_conversa_de_hoje": [],
 }  # fmt: skip
-SEM_LEITURA = {"mostrar_opcoes", "salvar_rotina", "apagar_rotina"}
+SEM_LEITURA = {"mostrar_opcoes", "salvar_rotina", "apagar_rotina", "guardar_conversa"}
 
 
 def test_toda_ferramenta_que_le_dados_marca_o_turno(monkeypatch):
@@ -513,6 +514,7 @@ def test_toda_ferramenta_que_le_dados_marca_o_turno(monkeypatch):
         (tools.google_agenda, "listar_eventos"), (tools.agenda, "procurar_livres"), (tools.desfazer, "listar"),
         (tools.desfazer, "escolher"), (tools.lembretes, "listar"), (tools.rotinas, "listar"),
         (tools.resumo_do_dia, "montar"), (tools.busca_semantica, "buscar_por_significado"),
+        (tools.conversas, "_dias"), (tools.conversas.historico, "carregar_desde"),
     ]:  # fmt: skip
         monkeypatch.setattr(modulo, nome, quebrado)
     for ferramenta in tools.FERRAMENTAS:
