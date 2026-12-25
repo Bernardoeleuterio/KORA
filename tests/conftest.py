@@ -6,7 +6,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from backend import config  # noqa: E402
-from backend.brain import agenda, confirmacao, google_agenda, lembretes, llm, modelos, silencio  # noqa: E402
+from backend.brain import agenda, conectores, confirmacao, google_agenda, lembretes, llm, modelos, silencio  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -49,3 +49,11 @@ def sem_modelo_reserva_de_verdade(monkeypatch):
     monkeypatch.setattr(config, "RESERVA_LE_NOTAS", False)
     for cliente in ("_client_fallback", "_client_fallback_async", "_client_ollama"):
         monkeypatch.setattr(llm, cliente, None)
+
+
+@pytest.fixture(autouse=True)
+def sem_conectores(monkeypatch):
+    """O conectores.json real nao pode ligar um servico nos testes."""
+    monkeypatch.setattr(config, "KORA_CONECTORES", "")
+    monkeypatch.setattr(config, "KORA_CONECTORES_ARQUIVO", "")
+    monkeypatch.setattr(conectores, "_estados", None)

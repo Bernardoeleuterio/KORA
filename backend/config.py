@@ -82,3 +82,10 @@ GOOGLE_REFRESH_TOKEN = os.getenv("GOOGLE_REFRESH_TOKEN", "")
 # Sem as duas, o resumo simplesmente nao mostra clima.
 KORA_CLIMA_LATITUDE = os.getenv("KORA_CLIMA_LATITUDE", "").strip()
 KORA_CLIMA_LONGITUDE = os.getenv("KORA_CLIMA_LONGITUDE", "").strip()
+
+# Conectores MCP (ver brain/conectores.py), em JSON: na variavel (site) ou no arquivo, que o git
+# ignora (PC). Sem nenhum dos dois, desligado.
+KORA_CONECTORES = os.getenv("KORA_CONECTORES", "").strip()
+KORA_CONECTORES_ARQUIVO = os.getenv("KORA_CONECTORES_ARQUIVO", "").strip() or os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "conectores.json"
+)
