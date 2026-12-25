@@ -17,6 +17,12 @@ MODELOS_RESERVA = [
     if nome.strip()
 ]
 
+# Quem faz a pesquisa na web (ver brain/pesquisa.py), em ordem. No plano gratis, so este tem a busca do Google;
+# nos Gemini 3 ela e paga.
+MODELOS_PESQUISA = [
+    nome.strip() for nome in os.getenv("MODELOS_PESQUISA", "gemini-2.5-flash-lite").split(",") if nome.strip()
+]
+
 # Modelo local, o ultimo da fila. So funciona com a KORA rodando no mesmo
 # computador (ou rede) do Ollama. Vazio desliga.
 OLLAMA_URL = os.getenv("OLLAMA_URL", "").strip()

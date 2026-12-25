@@ -81,6 +81,8 @@ def descrever(nome: str, args: dict, resultado: object) -> list[dict]:
     if nome == "silenciar_lembretes" and isinstance(resultado, dict):
         ate = resultado.get("silenciados_ate")
         return [_acao("🔕", f"Silenciou os lembretes até {ate}") if ate else _acao("🔔", "Voltou os lembretes")]
+    if nome in ("pesquisar_na_web", "_pesquisar_com_sim"):
+        return [_acao("🌐", "Pesquisou na web")]
     if nome in piloto.ICONES and isinstance(resultado, dict):
         return [_acao(piloto.ICONES[nome], resultado["feito"])]
     if uso := conectores.descrever_uso(nome):
