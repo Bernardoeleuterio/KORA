@@ -16,6 +16,7 @@ from pydantic import BaseModel
 from backend import aparelhos, config, entrada, tela_offline
 from backend.brain import (
     acoes,
+    agentes,
     briefing,
     busca_semantica,
     conectores,
@@ -58,7 +59,7 @@ async def ciclo_de_vida(_: FastAPI):
 
 
 app = FastAPI(title="KORA", lifespan=ciclo_de_vida)
-# Sem o modo piloto, nao faz nada.
+# Sem o modo piloto nem os agentes locais, nao faz nada.
 app.add_middleware(piloto.SoDestePC)
 app.include_router(entrada.rotas)
 
@@ -117,6 +118,7 @@ def _perguntar_ao_gemini(
     # Chamar a rotina "modo estudo" nao e falar do assunto estudo.
     do_assunto = [] if rotina else lembretes.para_mensagem(mensagem)
     contextos = [lembretes.contexto(do_assunto)] if do_assunto else []
+    contextos += agentes.contexto()
     if etapas:
         contextos.append(etapas.contexto)
         # O modelo reserva nao faz as etapas, e o contexto leva nomes de notas.
@@ -125,8 +127,9 @@ def _perguntar_ao_gemini(
         extras["contexto"] = "\n\n".join(contextos)
     turnos_anteriores = historico.carregar_recentes()
     # O texto dentro de uma foto e de terceiros: gravar algo a partir dela pede o "sim" do usuario.
-    # O mesmo vale para uma pesquisa na web que ainda esta no historico.
+    # O mesmo vale para uma pesquisa na web ou o resultado de um agente que ainda esta no historico.
     desconfiar = desconfiar or foto is not None or pesquisa.no_historico(turnos_anteriores)
+    desconfiar = desconfiar or agentes.no_historico(turnos_anteriores)
     with confirmacao.novo_turno(desconfiar, em_etapas=etapas is not None) as turno:
         turno.falada = falada
         turno.leu_dados = bool(do_assunto)
@@ -161,7 +164,7 @@ def _perguntar_ao_gemini(
     lembrados = []
     if texto and do_assunto:
         texto, lembrados = lembretes.completar_resposta(texto, do_assunto)
-    if pedido and all(acao.nome in tools.FERRAMENTAS_DE_ROTINA for acao in pedido.acoes):
+    if pedido and all(acao.nome in (*tools.FERRAMENTAS_DE_ROTINA, *agentes.COM_SIM) for acao in pedido.acoes):
         # O modelo costuma dizer que ja salvou; a pergunta conta tudo.
         texto = ""
     if turno.pesquisa:
@@ -517,7 +520,10 @@ async def chat_websocket(websocket: WebSocket, token: str | None = Query(default
         await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
         return
 
-    await websocket.send_json({"tipo": "ola", "servidor": ID_SERVIDOR, "pesquisa": pesquisa.disponivel()})
+    ola = {"tipo": "ola", "servidor": ID_SERVIDOR, "pesquisa": pesquisa.disponivel()}
+    if agentes.ligado():
+        ola["agentes"] = True
+    await websocket.send_json(ola)
     atendimentos: set[asyncio.Task[None]] = set()
     falas: dict[str, asyncio.Task] = {}
     try:
@@ -546,6 +552,9 @@ async def chat_websocket(websocket: WebSocket, token: str | None = Query(default
             atendimento.cancel()
 
 
+app.include_router(agentes.rotas, dependencies=[Depends(exigir_token_http)])
+
+
 @app.get("/sw.js", include_in_schema=False)
 def service_worker() -> Response:
     return Response(tela_offline.montar(DIRETORIO_FRONTEND), media_type="text/javascript", headers=tela_offline.CABECALHOS)
@@ -557,5 +566,5 @@ app.mount("/", tela_offline.ArquivosDaTela(directory=DIRETORIO_FRONTEND, html=Tr
 if __name__ == "__main__":
     import uvicorn
 
-    endereco = "127.0.0.1" if piloto.ligado() else "0.0.0.0"
+    endereco = "127.0.0.1" if piloto.so_neste_pc() else "0.0.0.0"
     uvicorn.run("backend.main:app", host=endereco, port=config.PORT, reload=True)

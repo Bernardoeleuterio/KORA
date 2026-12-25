@@ -9,6 +9,7 @@ from datetime import datetime, timedelta
 
 from backend.brain import (
     agenda,
+    agentes,
     busca_semantica,
     conectores,
     confirmacao,
@@ -610,8 +611,9 @@ FERRAMENTAS = [
     conversas.guardar_conversa,
     conversas.retomar_conversa,
     conversas.ver_conversa_de_hoje,
-    # So no computador do dono, com KORA_PILOTO=sim; no site, lista vazia.
+    # So no computador do dono, com KORA_PILOTO=sim e KORA_AGENTES=sim; no site, listas vazias.
     *piloto.ferramentas(),
+    *agentes.ferramentas(),
 ]
 
 

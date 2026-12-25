@@ -24,12 +24,25 @@ from backend import config
 from backend.brain import confirmacao
 
 DESLIGADO = "O modo piloto esta desligado neste computador"
-RECUSA = "Com o modo piloto ligado, a KORA so atende neste computador."
+RECUSA = "Com o modo piloto ou os agentes ligados, a KORA so atende neste computador."
+
+
+def _neste_windows() -> bool:
+    # O Render define RENDER sozinho; la, nem uma variavel posta por engano liga isto.
+    return sys.platform == "win32" and not os.getenv("RENDER")
 
 
 def ligado() -> bool:
-    # O Render define RENDER sozinho; la, nem um KORA_PILOTO posto por engano liga isto.
-    return config.KORA_PILOTO and sys.platform == "win32" and not os.getenv("RENDER")
+    return config.KORA_PILOTO and _neste_windows()
+
+
+def agentes_ligados() -> bool:
+    """Aqui, e nao em agentes.py, porque tambem trancam o servidor neste computador."""
+    return config.KORA_AGENTES and _neste_windows()
+
+
+def so_neste_pc() -> bool:
+    return ligado() or agentes_ligados()
 
 
 # --- Quem pode falar com o servidor ---
@@ -81,13 +94,13 @@ def pedido_local(scope: dict) -> bool:
 
 
 class SoDestePC:
-    """Middleware: com o piloto ligado, recusa tudo que nao veio do proprio computador."""
+    """Middleware: com o piloto ou os agentes ligados, recusa tudo que nao veio do proprio computador."""
 
     def __init__(self, app):
         self.app = app
 
     async def __call__(self, scope, receive, send) -> None:
-        if scope["type"] not in ("http", "websocket") or not ligado() or pedido_local(scope):
+        if scope["type"] not in ("http", "websocket") or not so_neste_pc() or pedido_local(scope):
             await self.app(scope, receive, send)
         elif scope["type"] == "http":
             await PlainTextResponse(RECUSA, status_code=403)(scope, receive, send)

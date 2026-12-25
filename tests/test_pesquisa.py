@@ -501,9 +501,12 @@ LEITURAS = {
     "buscar_notas_por_nome": ["a"], "buscar_notas_por_conteudo": ["a"], "buscar_notas_por_significado": ["a"],
     "listar_eventos_agenda": [], "buscar_horarios_livres": ["2026-08-13"], "ver_ultimas_mudancas": [],
     "desfazer_ultima_mudanca": [], "listar_lembretes": [], "listar_rotinas": [], "ver_resumo_do_dia": [],
-    "retomar_conversa": [], "ver_conversa_de_hoje": [],
+    "retomar_conversa": [], "ver_conversa_de_hoje": [], "ver_tarefa_do_agente": [],
 }  # fmt: skip
-SEM_LEITURA = {"mostrar_opcoes", "salvar_rotina", "apagar_rotina", "guardar_conversa"}
+SEM_LEITURA = {
+    "mostrar_opcoes", "salvar_rotina", "apagar_rotina", "guardar_conversa", "mandar_agente",
+    "continuar_tarefa_do_agente", "cancelar_tarefa_do_agente",
+}  # fmt: skip
 
 
 def test_toda_ferramenta_que_le_dados_marca_o_turno(monkeypatch):
@@ -517,7 +520,8 @@ def test_toda_ferramenta_que_le_dados_marca_o_turno(monkeypatch):
         (tools.conversas, "_dias"), (tools.conversas.historico, "carregar_desde"),
     ]:  # fmt: skip
         monkeypatch.setattr(modulo, nome, quebrado)
-    for ferramenta in tools.FERRAMENTAS:
+    monkeypatch.setattr(tools.agentes, "ligado", lambda: True)
+    for ferramenta in [*tools.FERRAMENTAS, *tools.agentes.TODAS]:
         nome = ferramenta.__name__
         if nome not in LEITURAS:
             assert hasattr(ferramenta, "__wrapped__") or nome in SEM_LEITURA, f"{nome}: le dados do usuario?"

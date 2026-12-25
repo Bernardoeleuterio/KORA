@@ -1,0 +1,391 @@
+"""Roda os programas dos agentes locais (ver agentes.py): onde estao, com que argumentos, e o fim da arvore de processos.
+
+Sem shell, com o ambiente montado do zero. Cada programa nasce dentro de um Job do Windows: encerrar o Job
+encerra tudo o que ele abriu, e so isso; se a KORA morrer, o proprio Windows encerra.
+"""
+
+import ctypes
+import functools
+import json
+import os
+import re
+import subprocess
+import threading
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+
+PRAZO = 12 * 60
+PRAZO_DO_ANTIGRAVITY = "10m"  # Um pouco antes do nosso, para ele mesmo encerrar e contar o motivo.
+MAX_SAIDA = 2 * 1024 * 1024
+MAX_ERRO = 20_000
+MAX_PASSOS = "20"
+
+
+class AgenteRecusado(Exception):
+    """A mensagem e para o usuario."""
+
+
+@dataclass(frozen=True)
+class Programa:
+    nome: str
+    executavel: str
+    # Onde o instalador oficial coloca, a partir de uma variavel do Windows.
+    instalado_em: tuple[str, str]
+    versao_minima: tuple[int, int, int]
+    como_instalar: str
+    como_atualizar: str
+    como_entrar: str
+
+
+PROGRAMAS = {
+    "claude": Programa(
+        "Claude",
+        "claude.exe",
+        ("USERPROFILE", r".local\bin"),
+        (2, 1, 259),  # A primeira com --permission-prompts.
+        "Instale o Claude Code pelo instalador oficial e abra uma vez para entrar na conta.",
+        "Atualize com “claude update” e tente de novo.",
+        "Abra o Claude Code uma vez, entre na sua conta e tente de novo.",
+    ),
+    "antigravity": Programa(
+        "Antigravity",
+        "agy.exe",
+        ("LOCALAPPDATA", r"agy\bin"),
+        (1, 6, 0),
+        "Instale o Antigravity de linha de comando e abra uma vez para entrar na conta.",
+        "Atualize com “agy update” e tente de novo.",
+        "Rode “agy login”, entre na sua conta e tente de novo.",
+    ),
+}
+
+# So o que um programa do Windows precisa para abrir e achar o proprio login. Nenhuma chave passa por aqui:
+# com ANTHROPIC_API_KEY, por exemplo, o Claude cobraria por uso em vez de usar o plano.
+AMBIENTE = (
+    "SYSTEMROOT", "WINDIR", "SYSTEMDRIVE", "COMSPEC", "PATHEXT", "OS", "PROCESSOR_ARCHITECTURE",
+    "NUMBER_OF_PROCESSORS", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "USERNAME", "LOCALAPPDATA", "APPDATA",
+    "PROGRAMDATA", "PROGRAMFILES", "TEMP", "TMP",
+)  # fmt: skip
+FIXAS = {"DISABLE_AUTOUPDATER": "1", "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1", "NO_COLOR": "1"}
+
+
+def montar_ambiente(**extras: str) -> dict[str, str]:
+    ambiente = {nome: os.environ[nome] for nome in AMBIENTE if os.environ.get(nome)}
+    raiz = Path(ambiente.get("SYSTEMROOT", r"C:\Windows"))
+    # O PATH do usuario fica de fora: um programa plantado nele poderia ser chamado no lugar do verdadeiro.
+    ambiente["PATH"] = os.pathsep.join([str(raiz / "System32"), str(raiz)])
+    return {**ambiente, **FIXAS, **extras}
+
+
+def achar(executavel: str, primeiro: Path | None, proibidas: list[Path]) -> Path | None:
+    """O caminho completo do programa, nunca dentro de `proibidas` (o projeto poderia trazer um falso)."""
+    pastas = [primeiro] if primeiro else []
+    pastas += [Path(pasta.strip('"')) for pasta in os.environ.get("PATH", "").split(os.pathsep) if pasta]
+    for pasta in pastas:
+        if not pasta.is_absolute():
+            continue
+        try:
+            programa = (pasta / executavel).resolve(strict=True)
+        except OSError:
+            continue
+        if programa.is_file() and not any(programa.is_relative_to(proibida) for proibida in proibidas):
+            return programa
+    return None
+
+
+def comando_do(agente: str, proibidas: list[Path]) -> list[str]:
+    """O comeco do comando. Os testes trocam esta funcao por programas de mentira."""
+    programa = PROGRAMAS[agente]
+    variavel, pasta = programa.instalado_em
+    base = os.environ.get(variavel)
+    achado = achar(programa.executavel, Path(base, pasta) if base else None, proibidas)
+    if achado is None:
+        raise AgenteRecusado(f"O {programa.nome} não está instalado neste computador. {programa.como_instalar}")
+    return [str(achado)]
+
+
+@functools.lru_cache(maxsize=8)
+def _ler_versao(comando: tuple[str, ...], _mudou_em: float) -> tuple[int, ...] | None:
+    saida = rodar([*comando, "--version"], Path(comando[0]).parent, montar_ambiente(), prazo=30)
+    achada = re.search(r"(\d+)\.(\d+)\.(\d+)", saida.texto)
+    return tuple(map(int, achada.groups())) if saida.codigo == 0 and achada else None
+
+
+def conferir_versao(agente: str, comando: list[str]) -> None:
+    programa = PROGRAMAS[agente]
+    versao = _ler_versao(tuple(comando), sum(Path(parte).stat().st_mtime for parte in comando))
+    if versao is None:
+        _ler_versao.cache_clear()
+        raise AgenteRecusado(f"Não consegui conferir a versão do {programa.nome} neste computador.")
+    if versao < programa.versao_minima:
+        atual, minima = (".".join(map(str, v)) for v in (versao, programa.versao_minima))
+        raise AgenteRecusado(
+            f"O {programa.nome} deste computador é antigo ({atual}); preciso da versão {minima} ou mais nova. "
+            f"{programa.como_atualizar}"
+        )
+
+
+# --- Os comandos ---
+
+# Por cima do que o dono tiver nas configuracoes dele: nada roda sem perguntar, e aqui ninguem responde.
+AJUSTES_DO_ANTIGRAVITY = json.dumps({"toolPermission": "request-review", "allowNonWorkspaceAccess": False})
+_CONVERSA = re.compile(r"[A-Za-z0-9][\w-]{7,79}", re.ASCII)
+
+
+def conversa_valida(valor: object) -> str | None:
+    """O id vem da saida do agente e vira argumento do proximo comando."""
+    return valor if isinstance(valor, str) and _CONVERSA.fullmatch(valor) else None
+
+
+def montar_comando(
+    agente: str, comando: list[str], instrucao: str, editar: bool, conversa: str | None = None, nova: str | None = None
+) -> tuple[list[str], str]:
+    """Os argumentos e o que vai pela entrada padrao. `nova` e o id que o Claude deve dar a uma conversa nova."""
+    if agente == "claude":
+        args = [
+            *comando, "-p", "--restricted",
+            "--tools", "Read,Glob,Grep,Edit,Write" if editar else "Read,Glob,Grep",
+            "--permission-mode", "acceptEdits" if editar else "dontAsk",
+            "--permission-prompts", "none",
+            "--strict-mcp-config", "--disallowedTools", "mcp__*",
+            "--max-turns", MAX_PASSOS,
+            "--output-format", "json",
+        ]  # fmt: skip
+        if conversa:
+            args += ["--resume", conversa]
+        elif nova:
+            args += ["--session-id", nova]
+        return args, instrucao
+    args = [
+        *comando, "-p", instrucao,
+        "--output-format", "json",
+        "--mode", "accept-edits" if editar else "plan",
+        "--sandbox",
+        "--print-timeout", PRAZO_DO_ANTIGRAVITY,
+        "--settings", AJUSTES_DO_ANTIGRAVITY,
+    ]  # fmt: skip
+    return args + (["--conversation", conversa] if conversa else []), ""
+
+
+# --- A execucao ---
+
+
+@dataclass
+class Saida:
+    codigo: int | None
+    texto: str
+    erro: str
+    # Por que a KORA encerrou antes da hora: "prazo", "tamanho" ou "cancelada".
+    motivo: str | None = None
+
+
+SEM_JANELA_E_PARADO = 0x08000000 | 0x00000004
+MATAR_AO_FECHAR = 0x2000
+LIMITES_ESTENDIDOS = 9
+
+
+class _Job:
+    """O grupo de um processo e de todos os filhos dele. O Windows encerra o grupo quando a KORA fecha."""
+
+    def __init__(self):
+        from ctypes import wintypes
+
+        class Basicos(ctypes.Structure):
+            _fields_ = [
+                ("PerProcessUserTimeLimit", ctypes.c_int64), ("PerJobUserTimeLimit", ctypes.c_int64),
+                ("LimitFlags", wintypes.DWORD), ("MinimumWorkingSetSize", ctypes.c_size_t),
+                ("MaximumWorkingSetSize", ctypes.c_size_t), ("ActiveProcessLimit", wintypes.DWORD),
+                ("Affinity", ctypes.c_size_t), ("PriorityClass", wintypes.DWORD), ("SchedulingClass", wintypes.DWORD),
+            ]  # fmt: skip
+
+        class Estendidos(ctypes.Structure):
+            _fields_ = [
+                ("Basicos", Basicos), ("Contadores", ctypes.c_uint64 * 6), ("ProcessMemoryLimit", ctypes.c_size_t),
+                ("JobMemoryLimit", ctypes.c_size_t), ("PeakProcessMemoryUsed", ctypes.c_size_t),
+                ("PeakJobMemoryUsed", ctypes.c_size_t),
+            ]  # fmt: skip
+
+        self._k = ctypes.WinDLL("kernel32", use_last_error=True)
+        self._k.CreateJobObjectW.restype = wintypes.HANDLE
+        self._k.CreateJobObjectW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p]
+        self._k.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+        self._k.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+        self._k.TerminateJobObject.argtypes = [wintypes.HANDLE, wintypes.UINT]
+        self._k.CloseHandle.argtypes = [wintypes.HANDLE]
+        self._retomar = ctypes.WinDLL("ntdll").NtResumeProcess
+        self._retomar.argtypes = [wintypes.HANDLE]
+        self._job = self._k.CreateJobObjectW(None, None)
+        limites = Estendidos()
+        limites.Basicos.LimitFlags = MATAR_AO_FECHAR
+        if not self._job or not self._k.SetInformationJobObject(
+            self._job, LIMITES_ESTENDIDOS, ctypes.byref(limites), ctypes.sizeof(limites)
+        ):
+            self.encerrar()
+            raise OSError("o Windows nao criou o grupo do processo")
+
+    def adotar(self, processo: subprocess.Popen) -> None:
+        # Ele nasce parado: nenhum filho aparece antes de o grupo existir.
+        if not self._k.AssignProcessToJobObject(self._job, int(processo._handle)):
+            raise OSError("o Windows nao aceitou o processo no grupo")
+        if self._retomar(int(processo._handle)) != 0:
+            raise OSError("o Windows nao iniciou o processo")
+
+    def encerrar(self) -> None:
+        if self._job:
+            self._k.TerminateJobObject(self._job, 1)
+            self._k.CloseHandle(self._job)
+            self._job = None
+
+
+def rodar(
+    args: list[str],
+    pasta: Path,
+    ambiente: dict[str, str],
+    entrada: str = "",
+    prazo: float = PRAZO,
+    maximo: int = MAX_SAIDA,
+    parar: Callable[[], bool] = lambda: False,
+) -> Saida:
+    """Roda ate o fim, o prazo, o tamanho maximo ou `parar`. Volta so depois de encerrar tudo o que o programa abriu."""
+    job = _Job()
+    processo = None
+    try:
+        processo = subprocess.Popen(
+            args,
+            cwd=pasta,
+            env=ambiente,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            creationflags=SEM_JANELA_E_PARADO,
+        )
+        try:
+            job.adotar(processo)
+        except OSError:
+            processo.kill()
+            raise
+        saida, erro, estourou = bytearray(), bytearray(), threading.Event()
+
+        def ler(cano, destino: bytearray, limite: int, encerra: bool) -> None:
+            while pedaco := cano.read1(65536):
+                destino.extend(pedaco[: max(0, limite - len(destino))])
+                if encerra and len(destino) >= limite:
+                    estourou.set()
+
+        def escrever() -> None:
+            try:
+                processo.stdin.write(entrada.encode("utf-8"))
+                processo.stdin.close()
+            except OSError:
+                pass  # O programa terminou sem ler tudo.
+
+        leituras = [
+            threading.Thread(target=ler, args=(processo.stdout, saida, maximo, True), daemon=True),
+            threading.Thread(target=ler, args=(processo.stderr, erro, MAX_ERRO, False), daemon=True),
+        ]
+        for linha in (*leituras, threading.Thread(target=escrever, daemon=True)):
+            linha.start()
+        fim, motivo = time.monotonic() + prazo, None
+        while motivo is None:
+            try:
+                processo.wait(timeout=0.1)
+                break
+            except subprocess.TimeoutExpired:
+                if parar():
+                    motivo = "cancelada"
+                elif estourou.is_set():
+                    motivo = "tamanho"
+                elif time.monotonic() > fim:
+                    motivo = "prazo"
+        # Um filho esquecido seguraria a saida aberta, alem de continuar rodando.
+        job.encerrar()
+        processo.wait(timeout=10)
+        for leitura in leituras:
+            leitura.join(timeout=5)
+        if motivo is None and estourou.is_set():
+            motivo = "tamanho"
+        codigo = processo.returncode if motivo is None else None
+        return Saida(codigo, saida.decode("utf-8", "replace"), erro.decode("utf-8", "replace"), motivo)
+    finally:
+        job.encerrar()
+
+
+# --- O que ele respondeu ---
+
+MAX_RESPOSTA = 4000
+_LIMITE = re.compile(r"usage limit|limit reached|hit your .{0,40}limit|rate.?limit|quota|out of credits|too many requests")
+_LOGIN = re.compile(
+    r"not logged in|/login|agy login|authenticat|unauthorized|oauth|invalid api key|sign.?in|credentials"
+)
+_NEGADO = re.compile(r"denied|not allowed|permission")
+
+
+@dataclass
+class Resultado:
+    deu_certo: bool
+    texto: str = ""
+    conversa: str | None = None
+    # Tentou algo que nao tinha permissao de fazer.
+    negado: bool = False
+    # So quando nao deu certo; escrito pela KORA, sem o texto do agente.
+    problema: str = ""
+
+
+def limpar(texto: object, maximo: int) -> str:
+    """Texto do agente para a tela: sem cores de terminal nem caracteres invisiveis, que esconderiam algo."""
+    if not isinstance(texto, str):
+        return ""
+    texto = re.sub(r"\x1b\[[0-9;?]*[ -/]*[@-~]", "", texto).replace("\r\n", "\n")
+    texto = re.sub(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]", "\ufffd", texto).strip()
+    return f"{texto[:maximo].rstrip()}\n[…]" if len(texto) > maximo else texto
+
+
+def _ler_json(texto: str) -> dict | None:
+    # Um aviso pode vir antes: o resultado e sempre o ultimo objeto.
+    for candidato in (texto, *reversed(texto.strip().splitlines()[-5:])):
+        try:
+            dados = json.loads(candidato)
+        except (ValueError, RecursionError):
+            continue
+        if isinstance(dados, dict):
+            return dados
+    return None
+
+
+def interpretar(agente: str, saida: Saida) -> Resultado:
+    programa = PROGRAMAS[agente]
+    if saida.motivo == "prazo":
+        return Resultado(False, problema=f"O {programa.nome} passou do prazo de {PRAZO // 60} minutos e eu encerrei.")
+    if saida.motivo == "tamanho":
+        return Resultado(False, problema=f"O {programa.nome} respondeu texto demais e eu encerrei.")
+    dados = _ler_json(saida.texto) or {}
+    eh_claude = agente == "claude"
+    if eh_claude:
+        texto, conversa = dados.get("result"), conversa_valida(dados.get("session_id"))
+        certo = dados.get("is_error") is False and dados.get("subtype", "success") == "success"
+        negado = bool(dados.get("permission_denials"))
+    else:
+        texto, conversa = dados.get("response"), conversa_valida(dados.get("conversation_id"))
+        certo = dados.get("status") == "SUCCESS"
+        negado = bool(_NEGADO.search(saida.erro.lower()))
+    texto = limpar(texto, MAX_RESPOSTA)
+    if saida.codigo == 0 and certo:
+        return Resultado(True, texto, conversa, negado)
+
+    tudo = " ".join([texto, str(dados.get("error") or ""), saida.erro, "" if dados else saida.texto[-2000:]]).lower()
+    if _LIMITE.search(tudo):
+        problema = f"O limite do seu plano no {programa.nome} acabou por enquanto. Tente de novo mais tarde."
+    elif _LOGIN.search(tudo):
+        problema = f"O {programa.nome} está sem login neste computador. {programa.como_entrar}"
+    elif dados.get("subtype") == "error_max_turns":
+        problema = f"O {programa.nome} chegou ao limite de passos sem terminar. Dá para pedir para continuar."
+    elif dados.get("finished_reason") == "print_timeout" or (not eh_claude and saida.codigo == 3):
+        problema = f"O {programa.nome} demorou demais e parou sem terminar. Dá para pedir para continuar."
+    elif negado:
+        problema = f"O {programa.nome} precisava de uma permissão que eu não dou, e parou."
+    elif not dados:
+        problema = f"O {programa.nome} fechou sem responder do jeito esperado."
+    else:
+        problema = f"O {programa.nome} parou com erro."
+    return Resultado(False, texto, conversa, negado, problema)
