@@ -3,7 +3,7 @@
 from urllib.parse import quote
 
 from backend import config
-from backend.brain import confirmacao, lembretes, opcoes, rotinas
+from backend.brain import confirmacao, lembretes, opcoes, piloto, rotinas
 
 MAX_NOTAS_POR_BUSCA = 5
 
@@ -81,6 +81,8 @@ def descrever(nome: str, args: dict, resultado: object) -> list[dict]:
     if nome == "silenciar_lembretes" and isinstance(resultado, dict):
         ate = resultado.get("silenciados_ate")
         return [_acao("🔕", f"Silenciou os lembretes até {ate}") if ate else _acao("🔔", "Voltou os lembretes")]
+    if nome in piloto.ICONES and isinstance(resultado, dict):
+        return [_acao(piloto.ICONES[nome], resultado["feito"])]
     return [_acao("⚙️", nome)]
 
 

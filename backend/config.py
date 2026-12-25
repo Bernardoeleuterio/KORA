@@ -82,3 +82,8 @@ GOOGLE_REFRESH_TOKEN = os.getenv("GOOGLE_REFRESH_TOKEN", "")
 # Sem as duas, o resumo simplesmente nao mostra clima.
 KORA_CLIMA_LATITUDE = os.getenv("KORA_CLIMA_LATITUDE", "").strip()
 KORA_CLIMA_LONGITUDE = os.getenv("KORA_CLIMA_LONGITUDE", "").strip()
+
+# Modo piloto: abrir aplicativos e sites e controlar a midia do PC onde a KORA roda (ver brain/piloto.py).
+KORA_PILOTO = os.getenv("KORA_PILOTO", "nao").strip().lower() == "sim"
+# Aplicativos que ela pode abrir, no formato "nome=caminho;nome=caminho". So no ambiente: o repositorio e publico.
+KORA_PILOTO_APPS = os.getenv("KORA_PILOTO_APPS", "")

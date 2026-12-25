@@ -25,6 +25,7 @@ from backend.brain import (
     modelos,
     opcoes,
     painel,
+    piloto,
     rotinas,
     resumo_do_dia,
     tools,
@@ -53,6 +54,8 @@ async def ciclo_de_vida(_: FastAPI):
 
 
 app = FastAPI(title="KORA", lifespan=ciclo_de_vida)
+# Sem o modo piloto, nao faz nada.
+app.add_middleware(piloto.SoDestePC)
 
 
 class MensagemChat(BaseModel):
@@ -437,4 +440,5 @@ app.mount("/", tela_offline.ArquivosDaTela(directory=DIRETORIO_FRONTEND, html=Tr
 if __name__ == "__main__":
     import uvicorn
 
-    uvicorn.run("backend.main:app", host="0.0.0.0", port=config.PORT, reload=True)
+    endereco = "127.0.0.1" if piloto.ligado() else "0.0.0.0"
+    uvicorn.run("backend.main:app", host=endereco, port=config.PORT, reload=True)
