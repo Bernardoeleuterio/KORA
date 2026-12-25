@@ -231,7 +231,9 @@ def test_comando_local_roda_fora_da_pasta_e_sem_as_chaves_da_kora(monkeypatch, t
     monkeypatch.delenv("RENDER", raising=False)
     monkeypatch.setenv("GEMINI_API_KEY", "chave-da-kora")
     monkeypatch.setenv("CONECTOR_TESTE_CHAVE", CHAVE)
-    monkeypatch.setattr(conectores, "ESPERA_INICIAL", 20)
+    # Abrir outro Python demora com o computador ocupado; o prazo tem o proprio teste.
+    monkeypatch.setattr(conectores, "PRAZO", 50)
+    monkeypatch.setattr(conectores, "ESPERA_INICIAL", 55)
     _arquivo(monkeypatch, tmp_path, sys.executable, str(programa), ambiente={"API_KEY": "CONECTOR_TESTE_CHAVE"})
     with confirmacao.novo_turno():
         pasta, da_kora, propria = _por_nome()["conector_local_ver"]()["resultado"].split("|")
