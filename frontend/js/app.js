@@ -44,18 +44,9 @@ function figuraEscolhida() {
 
 const orbe = new OrbeVisualizer(canvasOrbe, { figura: figuraEscolhida() });
 
-// Token de acesso: pedido uma vez e guardado no navegador. Se o servidor nao
-// exigir token (KORA_ACCESS_TOKEN nao configurado), o valor vazio e ignorado.
-function obterTokenDeAcesso() {
-    let token = lerGuardado("localStorage", "kora_token");
-    if (token === null) {
-        token = window.prompt("Token de acesso do KORA (deixe em branco se nao houver):") || "";
-        guardar("localStorage", "kora_token", token);
-    }
-    return token;
-}
-
-const tokenDeAcesso = obterTokenDeAcesso();
+// Token de acesso, guardado no navegador: a senha ou a sessao de um aparelho cadastrado (ver
+// entrada.js). Sem nenhum, a tela tenta entrar assim mesmo, e o servidor diz se precisa.
+let tokenDeAcesso = lerGuardado("localStorage", "kora_token") || "";
 const painel = new Painel(orbe, tokenDeAcesso);
 
 const CHAVE_RASCUNHO = "kora_rascunho";
@@ -110,6 +101,7 @@ botaoVoz.addEventListener("click", () => {
 
 atualizarBotaoVoz();
 const bomDia = new BomDia(tokenDeAcesso);
+const entrada = new Entrada(usarToken);
 new Avisos(painel);
 
 // Fala da KORA, que chega frase por frase: {id, fila, frase, tocando, comecou, completa}.
@@ -610,6 +602,16 @@ function enviarPendente() {
     socket.send(JSON.stringify({ id, mensagem, foto, foto_perdida, voz, falada, confirmacao, opcao, pesquisar }));
 }
 
+// Chamado pela tela de entrada. Se o servidor recusar, ela volta.
+function usarToken(token) {
+    tokenDeAcesso = painel.token = bomDia.token = token;
+    guardar("localStorage", "kora_token", token);
+    tokenRecusado = false;
+    tentativas = 0;
+    atualizarEntrada();
+    conectar();
+}
+
 function conectar() {
     clearTimeout(temporizadorReconexao);
     clearTimeout(temporizadorPong);
@@ -638,16 +640,17 @@ function conectar() {
         encerrarRecebimentoDaFala();
         if (evento.code === 1008) {
             tokenRecusado = true;
-            guardar("localStorage", "kora_token", null);
+            // Outra aba pode ja ter entrado de novo e guardado um que vale.
+            if (lerGuardado("localStorage", "kora_token") === tokenDeAcesso) guardar("localStorage", "kora_token", null);
             mostrarStatus("Sem acesso");
-            adicionarMensagem("Token de acesso inválido. Recarregue a página para tentar de novo.", "sistema");
-            // Continua no localStorage: vai com o token certo, depois de recarregar.
-            pendente = null;
+            // A mensagem pendente espera: vai assim que a pessoa entrar.
             atualizarEntrada();
             atualizarOrbe();
+            entrada.pedir(tokenDeAcesso !== "");
             return;
         }
         mostrarDesconexao();
+        if (evento.code === 1013) entrada.semConferir();
         conferirRede();
         const espera = Math.min(1000 * 2 ** tentativas, ESPERA_MAXIMA_MS);
         tentativas += 1;
@@ -671,6 +674,7 @@ function receber(conteudo) {
         painel.atualizar();
         enviarPendente();
         bomDia.aoAbrir();
+        entrada.aoConectar(tokenDeAcesso);
         atualizarOrbe();
     } else if (dados.tipo === "resposta") {
         if (!pendente || dados.id !== pendente.id) return;

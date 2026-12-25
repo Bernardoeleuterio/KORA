@@ -26,6 +26,7 @@
     <link rel="stylesheet" href="css/mostrar-tela.css" />
     <link rel="stylesheet" href="css/avisos.css" />
     <link rel="stylesheet" href="css/pesquisa.css" />
+    <link rel="stylesheet" href="css/entrada.css" />
 </head>
 <body>
     <div class="hud">
@@ -52,6 +53,7 @@
                 <header><h2>Hoje</h2><span id="hoje-total"></span></header>
                 <ol class="agenda" id="agenda"></ol>
                 <button type="button" class="bom-dia-link" data-resumo>Ver o resumo do dia</button>
+                <button type="button" class="bom-dia-link" data-entrada hidden></button>
             </section>
             <section class="painel painel-palacio" id="painel-palacio">
                 <header><h2>Palácio de memória</h2><span id="palacio-total"></span></header>
@@ -150,6 +152,7 @@
                 <button type="button" data-comeco="O que eu anotei sobre ">Buscar nas notas</button>
                 <button type="button" data-mensagem="Quero criar um evento na agenda.">Criar evento</button>
                 <button type="button" data-mensagem="Quero registrar uma decisão.">Registrar decisão</button>
+                <button type="button" data-entrada hidden></button>
             </div>
         </footer>
     </div>
@@ -168,6 +171,7 @@
     <script src="js/ligacao.js"></script>
     <script src="js/mostrar-tela.js"></script>
     <script src="js/pesquisa.js"></script>
+    <script src="js/entrada.js"></script>
     <script src="js/app.js"></script>
 </body>
 </html>

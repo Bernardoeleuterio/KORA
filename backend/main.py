@@ -13,7 +13,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Query, Response, We
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel
 
-from backend import config, tela_offline
+from backend import aparelhos, config, entrada, tela_offline
 from backend.brain import (
     acoes,
     briefing,
@@ -60,6 +60,7 @@ async def ciclo_de_vida(_: FastAPI):
 app = FastAPI(title="KORA", lifespan=ciclo_de_vida)
 # Sem o modo piloto, nao faz nada.
 app.add_middleware(piloto.SoDestePC)
+app.include_router(entrada.rotas)
 
 
 class MensagemChat(BaseModel):
@@ -81,11 +82,11 @@ class RespostaBriefing(BaseModel):
 
 
 def exigir_token_http(authorization: str | None = Header(default=None)) -> None:
-    """Exige o header `Authorization: Bearer <token>` quando KORA_ACCESS_TOKEN estiver configurado."""
-    if not config.KORA_ACCESS_TOKEN:
-        return
-    if authorization != f"Bearer {config.KORA_ACCESS_TOKEN}":
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Token de acesso invalido ou ausente")
+    """Exige o header `Authorization: Bearer <token>` quando KORA_ACCESS_TOKEN estiver configurado.
+
+    O token e a senha ou a sessao de um aparelho cadastrado (ver entrada.py).
+    """
+    entrada.exigir_acesso(authorization)
 
 
 class Resposta(BaseModel):
@@ -502,10 +503,17 @@ async def chat_websocket(websocket: WebSocket, token: str | None = Query(default
     """
     await websocket.accept()
 
-    if config.KORA_ACCESS_TOKEN and token != config.KORA_ACCESS_TOKEN:
-        # O handshake do WebSocket precisa ser aceito antes de fechar com um
-        # codigo especifico; fechar antes do accept() produz um encerramento
-        # anormal (1006) em vez do codigo 1008 esperado pelo frontend.
+    # O handshake do WebSocket precisa ser aceito antes de fechar com um
+    # codigo especifico; fechar antes do accept() produz um encerramento
+    # anormal (1006) em vez do codigo 1008 esperado pelo frontend.
+    try:
+        # Em outra thread: a primeira sessao depois de o servidor ligar le os aparelhos no git.
+        liberado = await run_in_threadpool(entrada.liberado, token)
+    except aparelhos.Indisponivel:
+        # A tela so apaga o que guardou com 1008; com este, tenta de novo.
+        await websocket.close(code=status.WS_1013_TRY_AGAIN_LATER)
+        return
+    if not liberado:
         await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
         return
 
@@ -515,6 +523,10 @@ async def chat_websocket(websocket: WebSocket, token: str | None = Query(default
     try:
         while True:
             dados = await websocket.receive_json()
+            # De novo: a sessao pode ter vencido, ou o aparelho ter sido removido, com a tela aberta.
+            if not entrada.liberado(token):
+                await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+                break
             if dados.get("tipo") == "ping":
                 # A tela usa isto para descobrir se a conexao sobreviveu ao celular bloqueado.
                 await websocket.send_json({"tipo": "pong"})
