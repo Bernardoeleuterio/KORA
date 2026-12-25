@@ -1,0 +1,7 @@
+/* O print precisa ser conferido antes de enviar: a previa e maior que a da foto */
+.previa-foto.previa-tela img {
+    width: 200px;
+    height: 112px;
+    object-fit: contain;
+    background: #000;
+}

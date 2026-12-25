@@ -9,7 +9,7 @@ import binascii
 import time
 from dataclasses import dataclass, field, replace
 
-# A tela manda JPEG de ate 1600 px, bem abaixo disso. O limite por mensagem do
+# A tela manda JPEG de ate 1600 px (2560 no print da tela), abaixo disso. O limite por mensagem do
 # uvicorn (16 MB) fica acima, entao uma foto grande recebe este erro em vez de
 # derrubar a conexao.
 TAMANHO_MAXIMO = 3 * 1024 * 1024

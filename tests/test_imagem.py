@@ -1,4 +1,5 @@
 import base64
+import re
 import sqlite3
 from collections import OrderedDict
 
@@ -7,7 +8,7 @@ from fastapi.testclient import TestClient
 from google.genai import errors, types
 
 from backend import main
-from backend.brain import imagem, llm
+from backend.brain import confirmacao, imagem, llm
 
 JPEG = b"\xff\xd8\xff\xe0" + b"conteudo da foto"
 PNG = b"\x89PNG\r\n\x1a\n" + b"conteudo da foto"
@@ -276,6 +277,37 @@ def test_llm_foto_que_o_gemini_nao_abre_vira_aviso_claro(monkeypatch):
     monkeypatch.setattr(llm, "_get_client", lambda: _Gemini(_erro_do_gemini(400, "API key not valid")))
     with pytest.raises(errors.ClientError):
         llm.perguntar("o que diz?", foto=foto)
+
+
+def test_ordem_escrita_na_foto_so_executa_com_o_sim(monkeypatch, websocket):
+    """Vale tambem para o print da tela, que chega pelo mesmo caminho."""
+    feitas = []
+
+    @confirmacao.exige_confirmacao(lambda titulo: {"resumo": f"apagar {titulo}", "titulo": "Apagar", "detalhes": []})
+    def apagar(titulo):
+        feitas.append(titulo)
+        return {"ok": True}
+
+    def obedecer(mensagem, **extras):
+        apagar("Aula")
+        return _Resposta("Certo.")
+
+    monkeypatch.setattr(main.llm, "perguntar", obedecer)
+
+    resposta = _conversar(websocket, id="1", mensagem="o que diz?", foto=_base64(JPEG))
+    assert resposta["confirmacao"]
+    assert feitas == []
+
+    _conversar(websocket, id="2", mensagem="", confirmacao={"id": resposta["confirmacao"]["id"], "aceita": True})
+    assert feitas == ["Aula"]
+
+
+def test_tela_tem_o_botao_de_mostrar_a_tela_escondido_ate_o_navegador_oferecer():
+    pagina = TestClient(main.app).get("/").text
+
+    assert re.search(r'<button [^>]*id="botao-tela"[^>]* hidden>', pagina)
+    # Usa o que esta em foto.js e ligacao.js.
+    assert max(pagina.index("js/foto.js"), pagina.index("js/ligacao.js")) < pagina.index("js/mostrar-tela.js")
 
 
 def test_tela_tem_o_botao_de_foto():

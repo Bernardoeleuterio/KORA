@@ -29,6 +29,16 @@ self.addEventListener("fetch", (evento) => {
     evento.respondWith(redePrimeiro(evento.request, caminho));
 });
 
+// Tocar no aviso de um compromisso (ver js/avisos.js) volta para a KORA.
+self.addEventListener("notificationclick", (evento) => {
+    evento.notification.close();
+    evento.waitUntil(
+        self.clients
+            .matchAll({ type: "window" })
+            .then(([aberta]) => (aberta ? aberta.focus() : self.clients.openWindow("/")))
+    );
+});
+
 async function redePrimeiro(pedido, caminho) {
     const copia = () => caches.match(caminho, { cacheName: CACHE });
     try {

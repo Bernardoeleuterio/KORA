@@ -110,6 +110,7 @@ botaoVoz.addEventListener("click", () => {
 
 atualizarBotaoVoz();
 const bomDia = new BomDia(tokenDeAcesso);
+new Avisos(painel);
 
 // Fala da KORA, que chega frase por frase: {id, fila, frase, tocando, comecou, completa}.
 // `fila` guarda as frases ainda nao tocadas ({audio em base64, texto}) e `frase` e o

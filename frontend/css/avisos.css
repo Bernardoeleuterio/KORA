@@ -1,0 +1,16 @@
+.botao-avisos { margin-left: auto; display: flex; align-items: center; gap: 9px; min-height: 40px; padding: 0 14px; border-radius: var(--raio); font-size: 14px; color: var(--apagado); }
+.botao-avisos:hover { background: var(--painel); color: var(--texto); }
+.botao-avisos[aria-pressed="true"] { color: var(--realce); }
+.botao-avisos[aria-pressed="true"] .avisos-desligados, .botao-avisos:not([aria-pressed="true"]) .avisos-ligados { display: none; }
+.botao-avisos + .botao-voz { margin-left: 0; }
+
+/* Acima do relogio: o nucleo encolhe um pouco e nada fica coberto */
+.aviso-agenda { flex: none; display: flex; align-items: center; gap: 6px; max-width: min(460px, 100%); margin-bottom: 10px; padding: 4px 4px 4px 16px; border: 1px solid var(--cor); border-radius: var(--raio); background: var(--painel); text-align: left; }
+.aviso-agenda p { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 5; overflow: hidden; font-size: 15px; overflow-wrap: anywhere; white-space: pre-line; }
+.aviso-agenda button { flex: none; width: 44px; height: 44px; border-radius: var(--raio); color: var(--apagado); }
+.aviso-agenda button:hover { color: var(--texto); background: var(--linha); }
+
+@media (max-width: 959px) {
+    .botao-avisos { margin-left: 0; padding: 0; width: 44px; height: 44px; justify-content: center; }
+    .botao-avisos span { display: none !important; }
+}

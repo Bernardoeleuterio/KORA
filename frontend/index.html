@@ -23,6 +23,8 @@
     <link rel="stylesheet" href="css/opcoes.css" />
     <link rel="stylesheet" href="css/bom-dia.css" />
     <link rel="stylesheet" href="css/ligacao.css" />
+    <link rel="stylesheet" href="css/mostrar-tela.css" />
+    <link rel="stylesheet" href="css/avisos.css" />
 </head>
 <body>
     <div class="hud">
@@ -30,6 +32,12 @@
             <h1 class="marca">KORA</h1>
             <p id="status-conexao" class="conexao conectando" role="status">Conectando…</p>
             <p class="proximo" id="proximo"></p>
+            <button type="button" id="botao-avisos" class="botao-avisos" aria-label="Avisos de compromisso">
+                <svg class="icone avisos-desligados" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 5.8A5.5 5.5 0 0 1 17.5 10v3.5M17 17H4.5l2-3v-4M10 20h4M4 4l16 16" /></svg>
+                <svg class="icone avisos-ligados" viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 10a5.5 5.5 0 0 1 11 0v4l2 3h-15l2-3zM10 20h4" /></svg>
+                <span class="avisos-desligados">Avisos desligados</span>
+                <span class="avisos-ligados">Avisos ligados</span>
+            </button>
             <button type="button" id="botao-voz" class="botao-voz" title="Ligar ou desligar a voz">
                 <svg class="icone voz-desligada" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5zM16.5 9.5l5 5M21.5 9.5l-5 5" /></svg>
                 <svg class="icone voz-ligada" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5zM15.5 9a4.2 4.2 0 0 1 0 6M18.3 6.3a8 8 0 0 1 0 11.4" /></svg>
@@ -56,6 +64,10 @@
         </aside>
 
         <section class="centro">
+            <div id="aviso-agenda" class="aviso-agenda" role="status" hidden>
+                <p id="aviso-agenda-texto" dir="auto"></p>
+                <button type="button" id="aviso-agenda-fechar" title="Fechar o aviso" aria-label="Fechar o aviso">✕</button>
+            </div>
             <div class="relogio">
                 <p id="saudacao"></p>
                 <time id="hora"></time>
@@ -116,6 +128,9 @@
                     <input type="file" id="arquivo-camera" accept="image/*" capture="environment" hidden />
                     <input type="file" id="arquivo-galeria" accept="image/*" hidden />
                 </div>
+                <button type="button" id="botao-tela" class="botao" title="Mostrar a tela: tira um print para você conferir e enviar" aria-label="Mostrar a tela" hidden>
+                    <svg class="icone" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 5h17v11h-17zM9 20h6M12 16v4" /></svg>
+                </button>
                 <input type="text" id="campo-mensagem" placeholder="Escreva para a KORA" aria-label="Mensagem para a KORA" autocomplete="off" enterkeyhint="send" />
                 <button type="submit" class="botao" aria-label="Enviar">
                     <svg class="icone" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V4.500M5.5 11 12 4.5 18.5 11" /></svg>
@@ -143,9 +158,11 @@
     <script src="js/foto.js"></script>
     <script src="js/opcoes.js"></script>
     <script src="js/bom-dia.js"></script>
+    <script src="js/avisos.js"></script>
     <script src="js/conversa-regras.js"></script>
     <script src="js/conversa.js"></script>
     <script src="js/ligacao.js"></script>
+    <script src="js/mostrar-tela.js"></script>
     <script src="js/app.js"></script>
 </body>
 </html>

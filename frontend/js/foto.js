@@ -24,6 +24,23 @@ function fotoEmBase64(foto) {
     return foto.slice(foto.indexOf(",") + 1);
 }
 
+// `fonte` e uma imagem ou o video da tela (ver mostrar-tela.js).
+function gerarJpeg(fonte, largura, altura, lado = LADO_MAXIMO_FOTO, qualidade = QUALIDADE_FOTO) {
+    const escala = Math.min(1, lado / Math.max(largura, altura));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(largura * escala));
+    canvas.height = Math.max(1, Math.round(altura * escala));
+    const contexto = canvas.getContext("2d");
+    // JPEG nao tem transparencia: sem o fundo, ela viraria preto.
+    contexto.fillStyle = "#fff";
+    contexto.fillRect(0, 0, canvas.width, canvas.height);
+    contexto.imageSmoothingQuality = "high";
+    contexto.drawImage(fonte, 0, 0, canvas.width, canvas.height);
+    const foto = canvas.toDataURL("image/jpeg", qualidade);
+    if (!foto.startsWith("data:image/jpeg")) throw new Error("O navegador nao gerou o JPEG");
+    return foto;
+}
+
 async function converterFoto(arquivo) {
     const endereco = URL.createObjectURL(arquivo);
     try {
@@ -35,19 +52,7 @@ async function converterFoto(arquivo) {
             imagem.src = endereco;
         });
         // Largura, altura e drawImage ja seguem a orientacao gravada na foto.
-        const escala = Math.min(1, LADO_MAXIMO_FOTO / Math.max(imagem.naturalWidth, imagem.naturalHeight));
-        const canvas = document.createElement("canvas");
-        canvas.width = Math.max(1, Math.round(imagem.naturalWidth * escala));
-        canvas.height = Math.max(1, Math.round(imagem.naturalHeight * escala));
-        const contexto = canvas.getContext("2d");
-        // JPEG nao tem transparencia: sem o fundo, ela viraria preto.
-        contexto.fillStyle = "#fff";
-        contexto.fillRect(0, 0, canvas.width, canvas.height);
-        contexto.imageSmoothingQuality = "high";
-        contexto.drawImage(imagem, 0, 0, canvas.width, canvas.height);
-        const foto = canvas.toDataURL("image/jpeg", QUALIDADE_FOTO);
-        if (!foto.startsWith("data:image/jpeg")) throw new Error("O navegador nao gerou o JPEG");
-        return foto;
+        return gerarJpeg(imagem, imagem.naturalWidth, imagem.naturalHeight);
     } finally {
         URL.revokeObjectURL(endereco);
     }
@@ -63,8 +68,14 @@ function atualizarPrevia(texto = "") {
     else previaFotoImagem.removeAttribute("src");
 }
 
-function anexarFoto(foto) {
+// `avisoDaTela` so vem quando a foto e um print da tela.
+function anexarFoto(foto, avisoDaTela = "") {
     fotoEscolhida = foto;
+    previaFoto.classList.toggle("previa-tela", avisoDaTela !== "");
+    if (avisoDaTela) {
+        atualizarPrevia(avisoDaTela);
+        return;
+    }
     const primeiraVez = !window.localStorage.getItem(CHAVE_AVISO_FOTO);
     window.localStorage.setItem(CHAVE_AVISO_FOTO, "1");
     atualizarPrevia(primeiraVez ? AVISO_FOTO : "");
