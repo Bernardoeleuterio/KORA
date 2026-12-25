@@ -99,9 +99,9 @@ def fila(principal: str) -> list[Opcao]:
 
 
 def algo_ja_foi_feito() -> bool:
-    """Neste turno ja houve uma alteracao, tentada ou esperando o "sim": outro modelo poderia repeti-la."""
+    """Neste turno ja houve uma alteracao, tentada ou esperando o "sim", ou uma pesquisa: outro modelo poderia repeti-la."""
     turno = confirmacao.turno_atual()
-    return turno is not None and (turno.alterou or bool(turno.acoes))
+    return turno is not None and (turno.alterou or bool(turno.acoes) or turno.pesquisa is not None)
 
 
 def _codigo(erro: BaseException) -> int | None:
@@ -158,8 +158,8 @@ def _tempo_de_descanso(erro: BaseException, motivo: str) -> float:
 class Rodada:
     """As tentativas de responder uma mensagem."""
 
-    def __init__(self, opcoes: list[Opcao]):
-        self.fim = time.monotonic() + TEMPO_TOTAL
+    def __init__(self, opcoes: list[Opcao], tempo: float = TEMPO_TOTAL):
+        self.fim = time.monotonic() + tempo
         self._opcoes = opcoes
         self._tentadas: set[Opcao] = set()
         self._sem_configuracao: set[Opcao] = set()

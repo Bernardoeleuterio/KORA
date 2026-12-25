@@ -385,6 +385,30 @@ def perguntar(
     raise rodada.erro_final() from causa
 
 
+def perguntar_isolado(
+    pergunta: str, instrucao: str, nomes: list[str], tempo: float, ferramentas: list[types.Tool] | None = None
+) -> types.GenerateContentResponse:
+    """Pergunta sem memoria, historico nem ferramentas da KORA: o modelo so recebe o que esta aqui.
+
+    So tenta os modelos de `nomes`. A fila da conversa fica de fora: um 429 da busca paga a deixaria de lado.
+    """
+    uso.registrar_chamada()
+    rodada = modelos.Rodada([modelos.Opcao(nome) for nome in nomes], tempo)
+    causa = None
+    while opcao := rodada.proxima():
+        try:
+            with rodada.prazo():
+                resposta = _perguntar_ao_gemini(opcao.nome, pergunta, instrucao, ferramentas, None, None)
+        except Exception as erro:
+            if not rodada.falhou(opcao, erro):
+                raise
+            causa = causa or erro
+        else:
+            rodada.respondeu(opcao)
+            return resposta
+    raise rodada.erro_final() from causa
+
+
 async def perguntar_stream(
     pergunta: str,
     system_instruction: str | None = INSTRUCAO_SISTEMA_PADRAO,

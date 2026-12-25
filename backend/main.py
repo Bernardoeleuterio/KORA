@@ -5,6 +5,7 @@ import base64
 import logging
 import uuid
 from collections import OrderedDict
+from collections.abc import Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -26,6 +27,7 @@ from backend.brain import (
     modelos,
     opcoes,
     painel,
+    pesquisa,
     piloto,
     rotinas,
     resumo_do_dia,
@@ -94,6 +96,10 @@ class Resposta(BaseModel):
     confirmacao: dict | None = None
     # Botoes de resposta: {"itens", "de_terceiros"} (ver opcoes.py).
     opcoes: dict | None = None
+    # As paginas de uma pesquisa na web: [{"titulo", "endereco", "site"}] (ver pesquisa.py).
+    fontes: list[dict] = []
+    # O HTML das sugestoes de busca do Google, que precisa aparecer junto; a tela mostra isolado.
+    sugestoes: list[str] = []
 
 
 def _perguntar_ao_gemini(
@@ -120,13 +126,17 @@ def _perguntar_ao_gemini(
         extras["contexto"] = "\n\n".join(contextos)
     turnos_anteriores = historico.carregar_recentes()
     # O texto dentro de uma foto e de terceiros: gravar algo a partir dela pede o "sim" do usuario.
-    with confirmacao.novo_turno(desconfiar or foto is not None, em_etapas=etapas is not None) as turno:
+    # O mesmo vale para uma pesquisa na web que ainda esta no historico.
+    desconfiar = desconfiar or foto is not None or pesquisa.no_historico(turnos_anteriores)
+    with confirmacao.novo_turno(desconfiar, em_etapas=etapas is not None) as turno:
+        turno.falada = falada
+        turno.leu_dados = bool(do_assunto)
         try:
             resposta = llm.perguntar(mensagem, tools=tools.do_turno(), historico=turnos_anteriores, **extras)
         except Exception as erro:
             # Os modelos sumiram depois de montar um pedido: ainda da para mostra-lo e perguntar.
             so_falta_o_sim = bool(turno.acoes) and isinstance(erro, llm.NenhumModeloRespondeu)
-            if not _acoes_feitas(turno) and not so_falta_o_sim:
+            if not _acoes_feitas(turno) and not so_falta_o_sim and turno.pesquisa is None:
                 if turno.alterou:
                     raise RuntimeError(ERRO_NO_MEIO) from erro
                 raise
@@ -155,6 +165,9 @@ def _perguntar_ao_gemini(
     if pedido and all(acao.nome in tools.FERRAMENTAS_DE_ROTINA for acao in pedido.acoes):
         # O modelo costuma dizer que ja salvou; a pergunta conta tudo.
         texto = ""
+    if turno.pesquisa:
+        # A pesquisa aparece como veio, e nao recontada. Do modelo, so o resto do pedido, se havia outro.
+        texto = _depois_da_pesquisa(turno, texto if len(feitas) > 1 or itens or lembrados else "")
     if pedido:
         # Uma pergunta por vez: so a da confirmacao aparece.
         texto, itens = pedido.perguntar_depois_de(texto), []
@@ -167,10 +180,22 @@ def _perguntar_ao_gemini(
         # O Gemini pode terminar sem texto depois de usar ferramentas.
         texto=texto or RESPOSTA_VAZIA,
         acoes=feitas + [acoes.lembrou(lembrete.texto) for lembrete in lembrados],
-        aviso=aviso,
+        aviso=aviso or (turno.pesquisa.aviso if turno.pesquisa else None),
+        **_da_pesquisa(turno.pesquisa),
         confirmacao=pedido.para_tela() if pedido else None,
         opcoes={"itens": itens, "de_terceiros": turno.tem_texto_de_terceiros} if itens else None,
     )
+
+
+def _da_pesquisa(resultado: pesquisa.Resultado | None) -> dict:
+    return {"fontes": resultado.fontes, "sugestoes": resultado.sugestoes} if resultado else {}
+
+
+def _depois_da_pesquisa(turno: confirmacao.Turno, texto: str | None) -> str:
+    if (texto or "").strip(" .!").lower() == "pronto":
+        # E o que ele escreve quando nao falta nada (ver tools.pesquisar_na_web).
+        texto = ""
+    return "\n\n---\n\n".join(filter(None, [turno.pesquisa.texto, texto]))
 
 
 def _acoes_feitas(turno: confirmacao.Turno) -> list[dict]:
@@ -184,11 +209,41 @@ def _contar_o_que_foi_feito(turno: confirmacao.Turno) -> Resposta:
     texto = ""
     if feitas:
         texto = f"Isto já foi feito: {resumo}. O Gemini parou antes de eu terminar a resposta, mas não precisa pedir de novo."
+    if turno.pesquisa:
+        texto = _depois_da_pesquisa(turno, texto)
+        feitas = feitas + acoes.descrever(tools.pesquisar_na_web.__name__, {}, None)
     pedido = confirmacao.concluir_turno(turno)
     return Resposta(
         texto=pedido.perguntar_depois_de(texto) if pedido else texto,
         acoes=feitas,
+        aviso=turno.pesquisa.aviso if turno.pesquisa else None,
+        **_da_pesquisa(turno.pesquisa),
         confirmacao=pedido.para_tela() if pedido else None,
+    )
+
+
+def _pesquisar(mensagem: str, foto: imagem.Foto | None, falada: bool) -> Resposta:
+    """A pesquisa pedida pelo botao: so a mensagem sai daqui, sem passar pelo modelo da conversa."""
+    if foto or not mensagem.strip():
+        return Resposta(texto=pesquisa.SEM_FOTO if foto else pesquisa.SEM_PERGUNTA)
+    resultado = pesquisa.pesquisar(mensagem, falada)
+    return Resposta(
+        texto=resultado.texto,
+        acoes=acoes.descrever(tools.pesquisar_na_web.__name__, {}, None),
+        aviso=resultado.aviso,
+        **_da_pesquisa(resultado),
+    )
+
+
+def _depois_do_sim(decisao: confirmacao.Decisao) -> Resposta:
+    # So ha resultado de pesquisa aqui se era ela que esperava o "sim".
+    feita = next((r for _, _, r in decisao.feitas if isinstance(r, pesquisa.Resultado)), None)
+    return Resposta(
+        texto=f"{decisao.texto}\n\n{feita.texto}" if feita else decisao.texto,
+        acoes=[acao for feita in decisao.feitas for acao in acoes.descrever(*feita)],
+        aviso=feita.aviso if feita else None,
+        **_da_pesquisa(feita),
+        confirmacao=decisao.pedido.para_tela() if decisao.pedido else None,
     )
 
 
@@ -198,26 +253,30 @@ def _responder(
     opcao: dict | None = None,
     foto: imagem.Foto | None = None,
     falada: bool = False,
+    pesquisar: bool = False,
 ) -> Resposta:
     """Responde a mensagem e salva os dois turnos.
 
-    `escolha` e o botao de um pedido de confirmacao; `opcao`, o de uma resposta sugerida.
+    `escolha` e o botao de um pedido de confirmacao; `opcao`, o de uma resposta sugerida;
+    `pesquisar` faz a pesquisa na web em vez de perguntar ao modelo.
     """
-    if foto and not mensagem.strip():
+    pesquisar = pesquisar and escolha is None
+    if foto and not pesquisar and not mensagem.strip():
         mensagem = imagem.PERGUNTA_PADRAO
     registro = f"{imagem.MARCA_HISTORICO} {mensagem}" if foto else mensagem
-    # Com a marca, "sim" junto de uma foto nova nunca confirma um pedido anterior.
+    if pesquisar:
+        registro = f"{pesquisa.MARCA_PEDIDO} {registro}"
+    # Com a marca, "sim" junto de uma foto nova ou de uma pesquisa nunca confirma um pedido anterior.
     decisao = confirmacao.decidir(registro, escolha, opcao)
-    if decisao.texto is None:
-        resposta = _perguntar_ao_gemini(mensagem, decisao.desconfiar, foto, falada)
+    if decisao.texto is not None:
+        resposta = _depois_do_sim(decisao)
+    elif pesquisar:
+        resposta = _pesquisar(mensagem, foto, falada)
     else:
-        resposta = Resposta(
-            texto=decisao.texto,
-            acoes=[acao for feita in decisao.feitas for acao in acoes.descrever(*feita)],
-            confirmacao=decisao.pedido.para_tela() if decisao.pedido else None,
-        )
+        resposta = _perguntar_ao_gemini(mensagem, decisao.desconfiar, foto, falada)
     historico.salvar_turno("usuario", registro)
-    historico.salvar_turno("kora", resposta.texto)
+    marca = f"{pesquisa.MARCA_HISTORICO}\n" if resposta.fontes else ""
+    historico.salvar_turno("kora", f"{marca}{resposta.texto}")
     return resposta
 
 
@@ -239,6 +298,36 @@ def _responder_uma_vez(id_mensagem: str, mensagem: str, **extras) -> asyncio.Tas
         while len(_respostas) > MAX_RESPOSTAS_GUARDADAS:
             _respostas.popitem(last=False)
     return _respostas[id_mensagem]
+
+
+# Para onde vai o andamento de cada mensagem: a ultima conexao que a pediu.
+_telas: dict[str, WebSocket] = {}
+# O ultimo texto, para quem reconecta no meio nao ficar sem saber.
+_andamentos: dict[str, str] = {}
+
+
+def _avisar_tela(id_mensagem: str) -> Callable[[str], None]:
+    """O andamento de uma pesquisa, que roda em outra thread. Nunca chega depois da resposta."""
+    laco = asyncio.get_running_loop()
+
+    async def enviar(texto: str) -> None:
+        tarefa = _respostas.get(id_mensagem)
+        if tarefa is None or tarefa.done():
+            return
+        _andamentos[id_mensagem] = texto
+        await _enviar_andamento(id_mensagem)
+
+    return lambda texto: asyncio.run_coroutine_threadsafe(enviar(texto), laco)
+
+
+async def _enviar_andamento(id_mensagem: str) -> None:
+    websocket, texto = _telas.get(id_mensagem), _andamentos.get(id_mensagem)
+    if websocket is None or texto is None:
+        return
+    try:
+        await websocket.send_json({"tipo": "andamento", "id": id_mensagem, "texto": texto})
+    except (WebSocketDisconnect, RuntimeError):
+        logger.info("Conexao fechada antes de entregar o andamento")
 
 
 async def _enviar_fala(websocket: WebSocket, id_mensagem: str, texto: str) -> None:
@@ -293,17 +382,22 @@ async def _atender(websocket: WebSocket, dados: dict, falas: dict[str, asyncio.T
                 # A tela recarregou e reenviou so o texto: sem a foto, a resposta seria inventada.
                 raise imagem.FotoInvalida(imagem.FOTO_PERDIDA)
             foto = imagem.ler(dados.get("foto"))
-            # shield: fechar esta conexao nao pode cancelar a resposta que a proxima vai buscar.
-            resposta = await asyncio.shield(
-                _responder_uma_vez(
+            _telas[id_mensagem] = websocket
+            with pesquisa.avisando(_avisar_tela(id_mensagem)):
+                tarefa = _responder_uma_vez(
                     id_mensagem,
                     dados.get("mensagem", ""),
                     escolha=dados.get("confirmacao"),
                     opcao=dados.get("opcao"),
                     foto=foto,
                     falada=bool(dados.get("falada")),
+                    pesquisar=dados.get("pesquisar") is True,
                 )
-            )
+            tarefa.add_done_callback(lambda _: _andamentos.pop(id_mensagem, None))
+            # So ha um texto aqui se esta conexao pegou a resposta no meio.
+            await _enviar_andamento(id_mensagem)
+            # shield: fechar esta conexao nao pode cancelar a resposta que a proxima vai buscar.
+            resposta = await asyncio.shield(tarefa)
             if dados.get("voz"):
                 falas[id_mensagem] = asyncio.current_task()
             await websocket.send_json({"tipo": "resposta", "id": id_mensagem, **resposta.model_dump()})
@@ -317,6 +411,8 @@ async def _atender(websocket: WebSocket, dados: dict, falas: dict[str, asyncio.T
         logger.info("Conexao fechada antes de entregar a resposta")
     finally:
         falas.pop(id_mensagem, None)
+        if _telas.get(id_mensagem) is websocket:
+            del _telas[id_mensagem]
 
 
 async def _falar_resumo(websocket: WebSocket, dados: dict, falas: dict[str, asyncio.Task]) -> None:
@@ -348,7 +444,10 @@ def chat(corpo: MensagemChat) -> RespostaChat:
         resposta = _responder(corpo.mensagem, opcao=corpo.opcao, foto=foto)
     except imagem.FotoInvalida as erro:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(erro)) from erro
-    return RespostaChat(resposta=resposta.texto, opcoes=resposta.opcoes)
+    texto = resposta.texto
+    if resposta.fontes:
+        texto += "\n\nFontes:\n" + "\n".join(f"- {fonte['site']}: {fonte['endereco']}" for fonte in resposta.fontes)
+    return RespostaChat(resposta=texto, opcoes=resposta.opcoes)
 
 
 @app.get("/painel", dependencies=[Depends(exigir_token_http)])

@@ -212,4 +212,5 @@ def test_ferramentas_registra_todas_as_funcoes():
         tools.listar_rotinas,
         tools.apagar_rotina,
         tools.ver_resumo_do_dia,
+        tools.pesquisar_na_web,
     ]

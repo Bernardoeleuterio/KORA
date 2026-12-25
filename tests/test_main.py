@@ -134,7 +134,7 @@ def test_websocket_responde_com_as_ferramentas(monkeypatch):
         resposta = _conversar(websocket, id="m1")
 
     assert chamadas == [("oi", main.tools.FERRAMENTAS, [])]
-    assert resposta == {"tipo": "resposta", "id": "m1", "texto": "Ola mundo", "acoes": [], "aviso": None, "confirmacao": None, "opcoes": None}
+    assert resposta == {"tipo": "resposta", "id": "m1", "texto": "Ola mundo", "acoes": [], "aviso": None, "confirmacao": None, "opcoes": None, "fontes": [], "sugestoes": []}
     assert main.historico.carregar_recentes() == [
         {"papel": "usuario", "conteudo": "oi"},
         {"papel": "kora", "conteudo": "Ola mundo"},

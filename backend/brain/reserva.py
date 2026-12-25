@@ -36,7 +36,7 @@ TEMPO_POR_FERRAMENTA = 4
 
 INSTRUCAO = (
     "Voce esta respondendo como modelo reserva, porque o principal esta indisponivel. "
-    "Nao consegue criar, mudar nem apagar nada: se o usuario pedir isso, diga que agora nao da "
+    "Nao consegue criar, mudar nem apagar nada, nem pesquisar na internet: se o usuario pedir isso, diga que agora nao da "
     "e que ele peca de novo mais tarde. Nunca diga que fez."
 )
 INSTRUCAO_COM_LEITURA = (

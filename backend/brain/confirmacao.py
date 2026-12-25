@@ -85,6 +85,11 @@ class Turno:
     feitas: list[tuple[str, dict, object]] = field(default_factory=list)
     # Alguma ferramenta que altera algo chegou a rodar, mesmo que tenha dado erro no meio.
     alterou: bool = False
+    # O modelo recebeu notas, agenda ou lembretes: uma pesquisa na web poderia levar trechos deles para fora.
+    leu_dados: bool = False
+    # O pesquisa.Resultado deste turno, no maximo um. Ele e mostrado pelo codigo, inteiro.
+    pesquisa: object | None = None
+    falada: bool = False
 
 
 @dataclass
@@ -156,8 +161,17 @@ def registrar_eventos(eventos: list[dict]) -> None:
     if turno is None:
         return
     turno.eventos.update({evento["id"]: evento for evento in eventos})
+    if eventos:
+        turno.leu_dados = True
     if any(evento["de_terceiros"] for evento in eventos):
         turno.tem_texto_de_terceiros = True
+
+
+def registrar_leitura() -> None:
+    """Toda ferramenta que mostra dados do usuario ao modelo chama isto (ver tools.pesquisar_na_web)."""
+    turno = _turno.get()
+    if turno is not None:
+        turno.leu_dados = True
 
 
 def exigir_neste_turno() -> None:
