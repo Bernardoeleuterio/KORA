@@ -89,7 +89,8 @@ function montarLigacao(app, Reconhecimento) {
         if (falando) {
             return ["Falando", APARELHO_MOVEL ? "Toque na tela para interromper" : "Diga “Cora” ou toque na tela para interromper"];
         }
-        if (pendente || falaACaminho) return ["Pensando", "Só um instante"];
+        if (pendente) return [textoDaEspera.textContent, esperaDaResposta()];
+        if (falaACaminho) return [TEXTO_PENSANDO, "Só um instante"];
         if (conversa.escuta === "ouvindo") return ["Ouvindo", conversa.parcial || "Pode falar"];
         if (conversa.escuta === "voltando") return ["Reabrindo o microfone", "Espere um instante para falar"];
         return ["Abrindo o microfone", ""];
