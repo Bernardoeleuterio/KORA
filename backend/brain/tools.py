@@ -12,6 +12,7 @@ from backend.brain import (
     busca_semantica,
     conectores,
     confirmacao,
+    conversas,
     desfazer,
     google_agenda,
     horarios,
@@ -86,6 +87,7 @@ def _detalhes(**campos: str) -> list[dict]:
 
 def _descrever_nota(caminho_relativo: str, conteudo: str) -> dict:
     rotinas.recusar_edicao_direta(caminho_relativo)
+    conversas.recusar_edicao_direta(caminho_relativo)
     nome = confirmacao.nome_curto(caminho_relativo.removesuffix(".md"))
     detalhes = _detalhes(nota=caminho_relativo, texto=conteudo or "(vazio)")
     try:
@@ -108,6 +110,7 @@ def criar_ou_editar_nota(caminho_relativo: str, conteudo: str) -> str:
         conteudo: conteudo Markdown completo que a nota deve ter apos a operacao.
     """
     rotinas.recusar_edicao_direta(caminho_relativo)
+    conversas.recusar_edicao_direta(caminho_relativo)
     obsidian_tool.write_note(caminho_relativo, conteudo)
     return f"Nota salva em {caminho_relativo}"
 
@@ -603,6 +606,9 @@ FERRAMENTAS = [
     listar_rotinas,
     apagar_rotina,
     ver_resumo_do_dia,
+    conversas.guardar_conversa,
+    conversas.retomar_conversa,
+    conversas.ver_conversa_de_hoje,
     pesquisar_na_web,
     # So no computador do dono, com KORA_PILOTO=sim; no site, lista vazia.
     *piloto.ferramentas(),

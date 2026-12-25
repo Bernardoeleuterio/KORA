@@ -63,3 +63,13 @@ def carregar_recentes(
         linhas = cursor.fetchall()
     linhas.reverse()
     return [{"papel": papel, "conteudo": conteudo} for papel, conteudo in linhas]
+
+
+def carregar_desde(inicio: datetime, camada: str = CAMADA_CONVERSA, caminho_banco: str | None = None) -> list[dict]:
+    """Le as mensagens gravadas a partir de `inicio` (em UTC), em ordem cronologica e com o horario."""
+    with _conectar(caminho_banco) as conexao:
+        linhas = conexao.execute(
+            "SELECT papel, conteudo, criado_em FROM historico WHERE camada = ? AND criado_em >= ? ORDER BY id",
+            (camada, inicio.isoformat()),
+        ).fetchall()
+    return [{"papel": papel, "conteudo": conteudo, "criado_em": criado_em} for papel, conteudo, criado_em in linhas]

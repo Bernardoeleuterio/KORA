@@ -212,5 +212,8 @@ def test_ferramentas_registra_todas_as_funcoes():
         tools.listar_rotinas,
         tools.apagar_rotina,
         tools.ver_resumo_do_dia,
+        tools.conversas.guardar_conversa,
+        tools.conversas.retomar_conversa,
+        tools.conversas.ver_conversa_de_hoje,
         tools.pesquisar_na_web,
     ]
