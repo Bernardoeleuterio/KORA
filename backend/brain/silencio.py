@@ -109,7 +109,12 @@ def descrever(minutos: int) -> dict:
     """O pedido de confirmacao (ver confirmacao.py)."""
     minutos = _validar(minutos)
     if not minutos:
-        return {"resumo": "voltar os lembretes", "titulo": "Voltar os lembretes por assunto", "detalhes": []}
+        return {
+            "resumo": "voltar os lembretes",
+            "titulo": "Voltar os lembretes por assunto",
+            "detalhes": [],
+            "explicacao": "voltar_lembretes",
+        }
     return {
         "resumo": f"silenciar os lembretes por {_por_extenso(minutos)}",
         "titulo": "Silenciar os lembretes por assunto",

@@ -193,6 +193,9 @@ def _destino(endereco: str) -> str:
 
 
 PUBLICO, PRIVADO, NAO_SEI = "PÚBLICO: qualquer pessoa pode ver", "privado", "não consegui conferir se é público"
+_EXPLICACAO_DO_ENVIO = {
+    PUBLICO: "enviar_projeto_publico", PRIVADO: "enviar_projeto_privado", NAO_SEI: "enviar_projeto_nao_sei",
+}  # fmt: skip
 
 
 def _visibilidade(destino: str) -> str:
@@ -479,6 +482,7 @@ def _descrever_envio(plano: Plano) -> dict:
         "resumo": resumo,
         "titulo": "Salvar o projeto para continuar em outro computador",
         "detalhes": [{"rotulo": r, "valor": confirmacao.sem_inversao(v)} for r, v in detalhes.items()],
+        "explicacao": _EXPLICACAO_DO_ENVIO[plano.visibilidade],
     }
 
 

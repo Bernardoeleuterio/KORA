@@ -433,6 +433,7 @@ def _descrever(conector: Conector, ferramenta: str, envio: dict) -> dict:
             {"rotulo": rotulo, "valor": confirmacao.sem_inversao(valor) or "(vazio)"}
             for rotulo, valor in detalhes.items()
         ],
+        "explicacao": "conector",
     }
 
 

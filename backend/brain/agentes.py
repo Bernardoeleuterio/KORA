@@ -217,6 +217,7 @@ def _descrever(tarefa: Tarefa) -> dict:
         ),
         "titulo": f"{'Continuar a tarefa do' if tarefa.continua else 'Mandar uma tarefa ao'} {tarefa.nome}",
         "detalhes": [{"rotulo": r, "valor": confirmacao.sem_inversao(v)} for r, v in detalhes.items()],
+        "explicacao": "agente_altera" if tarefa.editar else "agente_so_le",
     }
 
 
