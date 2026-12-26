@@ -149,7 +149,8 @@ def test_a_conversa_inteira_pergunta_e_so_envia_com_o_sim(mesa, modelo, vault): 
     assert resposta.texto == (
         "Ainda não fiz nada: preciso da sua confirmação para enviar 2 arquivos do projeto “Site” para o GitHub, em "
         f"dono/site (privado), no branch {BRANCH}; guardar nas notas o resumo do que foi feito e do que falta, que "
-        "está na tela. Posso fazer?"
+        "está na tela. Atenção: os arquivos saem deste computador para um repositório privado no GitHub, e eu não sei "
+        "desfazer isso. O resumo vai só para as suas notas, e dá para desfazer. Posso fazer?"
     )
     envio, nota = resposta.confirmacao["acoes"]
     tela = {d["rotulo"]: d["valor"] for d in envio["detalhes"]}
@@ -283,12 +284,19 @@ def test_se_virar_publico_depois_da_pergunta_nao_envia(mesa, monkeypatch):
     assert not confirmacao.decidir("sim").feitas and mesa.branches == ["main"]
 
 
-@pytest.mark.parametrize("visibilidade", [projetos.PUBLICO, projetos.NAO_SEI])
-def test_a_pergunta_diz_se_e_publico_ou_se_nao_sabe(mesa, monkeypatch, visibilidade):
+@pytest.mark.parametrize(
+    ("visibilidade", "aviso"),
+    [
+        (projetos.PUBLICO, "Atenção: o repositório é PÚBLICO: qualquer pessoa vai poder ver e copiar"),
+        (projetos.NAO_SEI, "Atenção: não consegui conferir se o repositório é público"),
+    ],
+)
+def test_a_pergunta_diz_se_e_publico_ou_se_nao_sabe(mesa, monkeypatch, visibilidade, aviso):
     monkeypatch.setattr(projetos, "_visibilidade", lambda destino: visibilidade)
     mesa.escrever("menu.js", "menu()\n")
     _, pedido = _salvar()
     assert visibilidade in pedido.pergunta() and visibilidade in _tela(pedido)["Repositório"]
+    assert aviso in pedido.pergunta()
 
 
 def test_branch_que_ja_existe_no_github_nao_e_sobrescrito(mesa):

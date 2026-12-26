@@ -279,7 +279,8 @@ def test_alteracao_so_com_o_sim_mesmo_se_o_servidor_diz_que_e_leitura(monkeypatc
 
     assert servidor.feito == []
     assert "usar “criar” do conector “tarefas” com titulo: “Comprar pão”" in resposta.texto
-    assert resposta.confirmacao["acoes"][0]["detalhes"] == [
+    assert "Atenção: isto manda dados para um serviço de fora, e eu não sei explicar bem esta ação" in resposta.texto
+    assert resposta.confirmacao["acoes"][0]["detalhes"][:-1] == [
         {"rotulo": "Conector", "valor": "tarefas"},
         {"rotulo": "Ferramenta", "valor": "criar"},
         {"rotulo": "Campo titulo", "valor": "Comprar pão"},
