@@ -59,6 +59,14 @@ def mundo(monkeypatch, tmp_path):
     monkeypatch.setattr(
         tools.google_agenda, "criar_evento", lambda titulo, *_: mundo.feito.append(("criar", titulo)) or {"id": "novo"}
     )
+
+    def buscar_evento(evento_id):
+        achado = next((evento for evento in mundo.eventos if evento["id"] == evento_id), None)
+        if achado is None:
+            raise ValueError("Esse evento ja foi apagado da agenda")
+        return achado
+
+    monkeypatch.setattr(tools.google_agenda, "buscar_evento", buscar_evento)
     monkeypatch.setattr(tools.google_agenda, "remover_evento", lambda id_: mundo.feito.append(("remover", id_)))
     monkeypatch.setattr(
         tools.obsidian_tool, "write_note", lambda caminho, texto: mundo.feito.append(("nota", caminho, texto))
@@ -130,15 +138,19 @@ def test_convite_com_ordem_maliciosa_nao_grava_nada(monkeypatch, mundo, campo):
     assert resposta.texto.endswith("Posso fazer?")
 
 
-def test_turno_sem_texto_de_terceiros_continua_sem_perguntar(monkeypatch, mundo):
+def test_turno_sem_texto_de_terceiros_cria_direto_e_pergunta_antes_de_apagar(monkeypatch, mundo):
     mundo.eventos = [MEU_EVENTO]
     _modelo(monkeypatch, mundo, [LISTAR], [CRIAR_EVENTO, MEMORIA, ("remover_evento_agenda", {"evento_id": "meu1"})])
 
     resposta = main._responder("troca o dentista por uma consulta")
 
-    assert mundo.feito == [("criar", "Consulta"), ("memoria", "gosta de café"), ("remover", "meu1")]
-    assert resposta.confirmacao is None
-    assert resposta.texto == "Resposta do modelo"
+    assert mundo.feito == [("criar", "Consulta"), ("memoria", "gosta de café")]
+    assert [acao["titulo"] for acao in resposta.confirmacao["acoes"]] == ["Apagar evento da agenda"]
+    assert resposta.texto.startswith(
+        "Resposta do modelo\n\nEsta parte ainda não fiz: preciso da sua confirmação para apagar o evento “Dentista”"
+    )
+    main._responder("sim")
+    assert mundo.feito[2:] == [("remover", "meu1")]
 
 
 def test_conflito_chega_ao_modelo_e_nao_aparece_como_criado(monkeypatch, mundo):
@@ -412,7 +424,12 @@ def test_nota_existente_avisa_que_o_texto_sera_trocado(monkeypatch, mundo):
     resposta = _pedir(monkeypatch, mundo, ("criar_ou_editar_nota", {"caminho_relativo": "Contas.md", "conteudo": ""}))
 
     assert "trocar todo o texto da nota “Contas”" in resposta.texto
-    assert resposta.confirmacao["acoes"][0]["detalhes"][1] == {"rotulo": "Texto", "valor": "(vazio)"}
+    assert "Na nota “Contas” sai “texto atual”, e não entra nada no lugar." in resposta.texto
+    assert resposta.confirmacao["acoes"][0]["detalhes"][1:4] == [
+        {"rotulo": "Sai", "valor": "texto atual"},
+        {"rotulo": "Entra", "valor": "(nada)"},
+        {"rotulo": "Texto", "valor": "(vazio)"},
+    ]
 
 
 def test_texto_do_modelo_nao_esconde_a_pergunta(monkeypatch, mundo):

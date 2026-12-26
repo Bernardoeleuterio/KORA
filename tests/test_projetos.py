@@ -95,8 +95,14 @@ def _salvar(**mudancas):
 
 
 def _continuar(**turno):
-    with confirmacao.novo_turno(**turno):
-        return projetos.continuar_projeto("site")
+    """O que a ferramenta devolveu e, por cima, o que aconteceu depois do "sim", se ela perguntou."""
+    with confirmacao.novo_turno(**turno) as aberto:
+        resultado = projetos.continuar_projeto("site")
+    if confirmacao.concluir_turno(aberto) is None:
+        return resultado
+    decisao = confirmacao.decidir("sim")
+    depois = decisao.feitas[0][2] if decisao.feitas else {"situacao": confirmacao.NAO_FEITO, "mensagem": decisao.texto}
+    return resultado | depois
 
 
 def _tela(pedido):
@@ -457,10 +463,12 @@ def test_sem_passagem_avanca_o_proprio_branch(mesa):
     assert (resultado["mudou"], resultado["branch"], resultado["resumo"]) == (True, "main", "")
 
 
-def test_com_texto_de_terceiros_continuar_tambem_pede_o_sim(mesa):
+@pytest.mark.parametrize("desconfiar", [False, True])
+def test_continuar_sempre_pede_o_sim(mesa, desconfiar):
     _do_notebook(mesa)
     mesa.usar(mesa.pc)
-    assert _continuar(desconfiar=True)["situacao"] == confirmacao.AGUARDANDO
+    with confirmacao.novo_turno(desconfiar=desconfiar):
+        assert projetos.continuar_projeto("site")["situacao"] == confirmacao.AGUARDANDO
     assert not (mesa.pc / "menu.js").exists()
 
 

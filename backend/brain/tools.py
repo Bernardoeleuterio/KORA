@@ -5,6 +5,7 @@ schema a partir da assinatura e da docstring (secao "Args") e chama a funcao
 Python automaticamente quando o modelo decide usa-la.
 """
 
+import difflib
 from datetime import datetime, timedelta
 
 from backend.brain import (
@@ -88,13 +89,44 @@ def _detalhes(**campos: str) -> list[dict]:
     ]
 
 
+def _linhas(texto: str) -> list[str]:
+    """Sem as vazias: so mudar o espaco entre as linhas nao tira nada da nota."""
+    return [linha.rstrip() for linha in texto.splitlines() if linha.strip()]
+
+
+def _so_acrescenta(antes: str, depois: str) -> bool:
+    """Se toda linha de `antes` continua em `depois`, igual e na mesma ordem."""
+    resto = iter(_linhas(depois))
+    return all(linha in resto for linha in _linhas(antes))
+
+
+def _nota_de_antes(caminho_relativo: str, conteudo: str) -> str | None:
+    """O texto da nota, se `conteudo` apagar ou trocar algo dele."""
+    # A nota pode ter mudado em outro aparelho.
+    desfazer._repo_atualizado()
+    try:
+        atual = obsidian_tool.read_note(caminho_relativo)
+    except FileNotFoundError:
+        return None
+    return None if _so_acrescenta(atual, conteudo) else atual
+
+
+def _em_poucas_palavras(linhas: list[str]) -> str:
+    """ "“comprar leite” e mais 2 linhas", para a pergunta; o texto inteiro fica na tela."""
+    nomes = [nome for linha in linhas if (nome := confirmacao.nome_curto(linha.lstrip(" \t#-+")))]
+    if not nomes:
+        return "só marcação"
+    resto = len(linhas) - 1
+    return f"“{nomes[0]}”" + (f" e mais {resto} linha{'s' if resto > 1 else ''}" if resto else "")
+
+
 def _descrever_nota(caminho_relativo: str, conteudo: str) -> dict:
     rotinas.recusar_edicao_direta(caminho_relativo)
     conversas.recusar_edicao_direta(caminho_relativo)
     nome = confirmacao.nome_curto(caminho_relativo.removesuffix(".md"))
     detalhes = _detalhes(nota=caminho_relativo, texto=conteudo or "(vazio)")
     try:
-        obsidian_tool.read_note(caminho_relativo)
+        atual = obsidian_tool.read_note(caminho_relativo)
     except FileNotFoundError:
         return {
             "resumo": f"criar a nota “{nome}”",
@@ -102,17 +134,34 @@ def _descrever_nota(caminho_relativo: str, conteudo: str) -> dict:
             "detalhes": detalhes,
             "explicacao": "criar_nota",
         }
+    velhas, novas = _linhas(atual), _linhas(conteudo)
+    trechos = difflib.SequenceMatcher(None, velhas, novas, autojunk=False).get_opcodes()
+    sai = [linha for tipo, i, j, _, _ in trechos if tipo != "equal" for linha in velhas[i:j]]
+    entra = [linha for tipo, _, _, i, j in trechos if tipo != "equal" for linha in novas[i:j]]
+    if _so_acrescenta(atual, conteudo):
+        return {
+            "resumo": f"acrescentar um texto na nota “{nome}”",
+            "titulo": "Acrescentar texto em uma nota que já existe",
+            "detalhes": [detalhes[0], *_detalhes(entra="\n".join(entra)), detalhes[1]],
+            "falado": f"Na nota “{nome}” entra {_em_poucas_palavras(entra)}." if entra else "",
+            "explicacao": "acrescentar_na_nota",
+        }
+    tudo = len(sai) == len(velhas)
     return {
-        "resumo": f"trocar todo o texto da nota “{nome}”",
-        "titulo": "Trocar todo o texto de uma nota que já existe",
-        "detalhes": detalhes,
+        "resumo": f"{'trocar todo o texto' if tudo else 'mudar uma parte'} da nota “{nome}”",
+        "titulo": f"{'Trocar todo o texto' if tudo else 'Mudar uma parte'} de uma nota que já existe",
+        "detalhes": [detalhes[0], *_detalhes(sai="\n".join(sai), entra="\n".join(entra) or "(nada)"), detalhes[1]],
+        "falado": f"Na nota “{nome}” sai {_em_poucas_palavras(sai)}, e "
+        f"{f'entra {_em_poucas_palavras(entra)}' if entra else 'não entra nada no lugar'}.",
         "explicacao": "trocar_nota",
     }
 
 
-@confirmacao.exige_confirmacao(_descrever_nota)
+@confirmacao.exige_confirmacao(_descrever_nota, antes=_nota_de_antes)
 def criar_ou_editar_nota(caminho_relativo: str, conteudo: str) -> str:
     """Cria uma nota nova ou edita uma nota existente no Vault, sincronizando via Git (pull, commit, push).
+
+    Para acrescentar, mantenha o texto atual inteiro, igual. Uma chamada por nota, ja com todas as mudancas.
 
     Args:
         caminho_relativo: caminho da nota a partir da raiz do Vault, ex: "Diario/2026-07-30.md".
@@ -191,6 +240,7 @@ def listar_eventos_agenda(dias: int = 1) -> list[dict]:
     return avisos + eventos
 
 
+MAX_PARECIDOS_FALADOS = 2
 CONFLITO_AUTORIZADO = "marcar mesmo que já tenha outro compromisso nesse horário"
 
 
@@ -236,6 +286,36 @@ def criar_evento_agenda(
     return agenda.criar(titulo, inicio, fim, descricao, marcar_mesmo_com_conflito)
 
 
+def _parecidos(evento: dict) -> list[str]:
+    """Os outros eventos vistos neste turno com alguma palavra do titulo em comum, com a data."""
+    turno = confirmacao.turno_atual()
+
+    def palavras(titulo: str) -> set[str]:
+        return {p for p in lembretes._palavras(titulo) if len(p) > 2} - busca_semantica.PALAVRAS_VAZIAS
+
+    return [
+        f"“{confirmacao.nome_curto(outro['titulo'])}”, de {horarios.data_do_evento(outro['inicio'])}"
+        for outro in (turno.eventos.values() if turno else [])
+        if outro["id"] != evento["id"]
+        and (outro["titulo"] == evento["titulo"] or palavras(outro["titulo"]) & palavras(evento["titulo"]))
+    ]
+
+
+def _falar_parecidos(parecidos: list[str]) -> str:
+    if not parecidos:
+        return ""
+    mais = len(parecidos) - MAX_PARECIDOS_FALADOS
+    nomes = "; ".join(parecidos[:MAX_PARECIDOS_FALADOS]) + (f"; e mais {mais}, na tela" if mais > 0 else "")
+    return f"Atenção para não confundir, porque há {'outro parecido' if len(parecidos) == 1 else 'outros parecidos'}: {nomes}."
+
+
+def _evento_de_antes(evento_id: str, **_) -> dict:
+    """O evento como esta agora na agenda, com o que a pergunta mostra."""
+    evento = google_agenda.buscar_evento(evento_id)
+    confirmacao.registrar_eventos([evento])
+    return {campo: evento.get(campo) for campo in ("titulo", "inicio", "fim", "descricao", "tem_convidados")}
+
+
 def _descrever_mudanca(
     evento_id: str, novo_inicio: str, novo_fim: str, novo_titulo: str, marcar_mesmo_com_conflito: bool
 ) -> dict:
@@ -243,9 +323,11 @@ def _descrever_mudanca(
     antes = confirmacao.evento_listado(evento_id)
     depois = agenda.aplicar_mudanca(antes, novo_inicio, novo_fim, novo_titulo)
     mudanca = agenda.descrever_mudanca(antes, depois)
+    parecidos = _parecidos(antes)
     mesmo_assim = ", mesmo que já tenha outro compromisso" if marcar_mesmo_com_conflito else ""
     return {
-        "resumo": f"mudar o evento “{confirmacao.nome_curto(antes['titulo'])}” {mudanca}{mesmo_assim}",
+        "resumo": f"mudar o evento “{confirmacao.nome_curto(antes['titulo'])}” de "
+        f"{horarios.data_do_evento(antes['inicio'])} {mudanca}{mesmo_assim}",
         "titulo": "Mudar evento da agenda",
         "detalhes": _detalhes(
             evento=antes["titulo"],
@@ -255,7 +337,9 @@ def _descrever_mudanca(
             repetição="só esta ocorrência muda" if antes["repete"] else "",
             convidados="a mudança aparece na agenda deles também" if antes["tem_convidados"] else "",
             conflito=CONFLITO_AUTORIZADO if marcar_mesmo_com_conflito else "",
+            parecidos="\n".join(parecidos),
         ),
+        "falado": _falar_parecidos(parecidos),
         "explicacao": "mudar_evento_com_convidados" if antes["tem_convidados"] else "mudar_evento_agenda",
     }
 
@@ -266,7 +350,7 @@ def _conferir_mudanca(
     return agenda.conferir_mudanca(evento_id, novo_inicio, novo_fim, novo_titulo, marcar_mesmo_com_conflito)
 
 
-@confirmacao.exige_confirmacao(_descrever_mudanca, _conferir_mudanca)
+@confirmacao.exige_confirmacao(_descrever_mudanca, _conferir_mudanca, _evento_de_antes)
 def mudar_evento_agenda(
     evento_id: str,
     novo_inicio: str = "",
@@ -314,14 +398,21 @@ def buscar_horarios_livres(
 def _descrever_remocao(evento_id: str) -> dict:
     evento = confirmacao.evento_listado(evento_id)
     inicio = horarios.data_do_evento(evento["inicio"])
+    parecidos = _parecidos(evento)
     return {
         "resumo": f"apagar o evento “{confirmacao.nome_curto(evento['titulo'])}” de {inicio}",
         "titulo": "Apagar evento da agenda",
-        "detalhes": _detalhes(evento=evento["titulo"], início=inicio),
+        "detalhes": _detalhes(
+            evento=evento["titulo"],
+            início=inicio,
+            repetição="só esta ocorrência sai" if evento.get("repete") else "",
+            parecidos="\n".join(parecidos),
+        ),
+        "falado": _falar_parecidos(parecidos),
     }
 
 
-@confirmacao.exige_confirmacao(_descrever_remocao)
+@confirmacao.exige_confirmacao(_descrever_remocao, antes=_evento_de_antes)
 def remover_evento_agenda(evento_id: str) -> str:
     """Remove um evento do Google Agenda pelo id.
 
@@ -473,12 +564,17 @@ def _sempre_com_sim(ferramenta, *argumentos) -> dict:
     return resultado
 
 
-@confirmacao.exige_confirmacao(rotinas.descrever_salvar)
+def _rotina_de_antes(nome: str, **_) -> rotinas.Rotina | None:
+    desfazer._repo_atualizado()
+    return rotinas.existente(nome)
+
+
+@confirmacao.exige_confirmacao(rotinas.descrever_salvar, antes=_rotina_de_antes)
 def _salvar_rotina(nome: str, frases: list[str], passos: list[str]) -> dict:
     return rotinas.salvar(nome, frases, passos)
 
 
-@confirmacao.exige_confirmacao(rotinas.descrever_apagar)
+@confirmacao.exige_confirmacao(rotinas.descrever_apagar, antes=_rotina_de_antes)
 def _apagar_rotina(nome: str) -> dict:
     return rotinas.apagar(nome)
 

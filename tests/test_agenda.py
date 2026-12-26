@@ -303,7 +303,7 @@ def test_trava_ao_mudar_mostra_antes_e_depois_e_executa(usar):
     _, pedido = _pedir_com_a_trava(lambda: tools.mudar_evento_agenda("dentista", "2030-08-16"))
 
     assert (
-        "mudar o evento “Dentista” para 16/08/2030 às 15:00. Atenção: a mudança aparece também na agenda dos convidados"
+        "mudar o evento “Dentista” de 15/08/2030 às 15:00 para 16/08/2030 às 15:00. Atenção: a mudança aparece também na agenda dos convidados"
         in pedido.pergunta()
     )
     assert pedido.para_tela()["acoes"][0]["detalhes"][:-1] == [

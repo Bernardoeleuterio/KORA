@@ -14,7 +14,8 @@ from tests.test_confirmacao import CONVITE, ORDEM, REMOVER, SALVAR_NOTA, _modelo
 CEREBRO = Path(confirmacao.__file__).parent
 # Estas escolhem um caso, conforme o que vao fazer.
 CASOS = {
-    "criar_ou_editar_nota": ("criar_nota", "trocar_nota"),
+    "criar_ou_editar_nota": ("criar_nota", "acrescentar_na_nota", "trocar_nota"),
+    "_salvar_rotina": ("_salvar_rotina", "mudar_rotina"),
     "_enviar_projeto": ("enviar_projeto_publico", "enviar_projeto_privado", "enviar_projeto_nao_sei"),
     "_mandar_agente": ("agente_so_le", "agente_altera"),
     "_continuar_agente": ("agente_so_le", "agente_altera"),

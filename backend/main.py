@@ -3,6 +3,7 @@
 import asyncio
 import base64
 import logging
+import re
 import uuid
 from collections import OrderedDict
 from collections.abc import Callable
@@ -169,6 +170,8 @@ def _perguntar_ao_gemini(
     if pedido and all(acao.nome in (*tools.FERRAMENTAS_DE_ROTINA, *agentes.COM_SIM, *projetos.COM_SIM) for acao in pedido.acoes):
         # O modelo costuma dizer que ja salvou; a pergunta conta tudo.
         texto = ""
+    if pedido and not turno.feitas and not lembrados and _so_diz_que_fez(texto):
+        texto = ""
     if turno.pesquisa:
         # A pesquisa aparece como veio, e nao recontada. Do modelo, so o resto do pedido, se havia outro.
         texto = _depois_da_pesquisa(turno, texto if len(feitas) > 1 or itens or lembrados else "")
@@ -189,6 +192,23 @@ def _perguntar_ao_gemini(
         confirmacao=pedido.para_tela() if pedido else None,
         opcoes={"itens": itens, "de_terceiros": turno.tem_texto_de_terceiros} if itens else None,
     )
+
+
+# "Pronto, apaguei o dentista." ou "Posso apagar?" logo antes da pergunta do sistema: uma mentira ou uma pergunta a mais.
+_DIZ_QUE_FEZ_OU_PERGUNTA = re.compile(
+    r"^(certo|pronto|feito|ok)\W*$|\b(apaguei|removi|exclu[ií]|deletei|cancelei|desmarquei|mudei|alterei|troquei|"
+    r"remarquei|editei|atualizei|salvei)\b|\b(apagad|removid|exclu[ií]d|mudad|alterad|remarcad|atualizad)[oa]s?\b|"
+    r"\b(posso|confirma|tem certeza|quer que eu)\b[^?]*\?\W*$",
+    re.IGNORECASE,
+)
+MAX_CARACTERES_DE_UM_AVISO = 160
+
+
+def _so_diz_que_fez(texto: str | None) -> bool:
+    """So uma linha curta: em um texto maior pode haver a resposta de outra parte do pedido."""
+    texto = (texto or "").strip()
+    curto = len(texto) <= MAX_CARACTERES_DE_UM_AVISO and "\n" not in texto
+    return curto and _DIZ_QUE_FEZ_OU_PERGUNTA.search(texto) is not None
 
 
 def _da_pesquisa(resultado: pesquisa.Resultado | None) -> dict:

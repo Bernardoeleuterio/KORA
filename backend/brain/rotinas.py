@@ -297,6 +297,15 @@ def _trocar_secao(conteudo: str, chave: str, nova: str) -> str:
     raise ValueError("Essa rotina acabou de mudar no Vault: use listar_rotinas e tente de novo")
 
 
+def existente(nome: str) -> Rotina | None:
+    """A rotina com esse nome, que salvar trocaria e apagar tiraria."""
+    return _achar(_carregar(), nome)
+
+
+def _falar_passos(rotina: Rotina) -> str:
+    return ", ".join(confirmacao.nome_curto(passo) for passo in rotina.passos) or "nenhum"
+
+
 def descrever_salvar(nome: str, frases: list[str], passos: list[str]) -> dict:
     """O pedido de confirmacao (ver confirmacao.py); recusa o mesmo que `salvar` recusaria."""
     nova, atual = _validar(nome, frases, passos, _carregar())
@@ -308,12 +317,13 @@ def descrever_salvar(nome: str, frases: list[str], passos: list[str]) -> dict:
     if atual:
         antes = f"Chamar com: {', '.join(atual.frases)}\n{_numerar(atual.passos)}"
         detalhes.append({"rotulo": "Hoje está", "valor": antes})
-    falados = ", ".join(confirmacao.nome_curto(passo) for passo in nova.passos)
+    nome = confirmacao.nome_curto(nova.nome)
     return {
-        "resumo": f"{'mudar' if atual else 'criar'} a rotina “{confirmacao.nome_curto(nova.nome)}”, "
-        f"com estes passos: {falados}",
+        "resumo": f"{'mudar' if atual else 'criar'} a rotina “{nome}”, com estes passos: {_falar_passos(nova)}",
         "titulo": "Mudar uma rotina" if atual else "Criar rotina",
         "detalhes": detalhes,
+        "falado": f"Hoje os passos da rotina “{nome}” são: {_falar_passos(atual)}." if atual else "",
+        "explicacao": "mudar_rotina" if atual else "_salvar_rotina",
     }
 
 
@@ -352,6 +362,7 @@ def descrever_apagar(nome: str) -> dict:
             {"rotulo": "Rotina", "valor": rotina.nome},
             {"rotulo": "Passos", "valor": _numerar(rotina.passos) or "(nenhum)"},
         ],
+        "falado": f"Os passos dela são: {_falar_passos(rotina)}.",
     }
 
 

@@ -49,9 +49,13 @@ EXPLICACOES = {
         f"Nenhuma outra nota muda. Ela vai também para a cópia do cofre no GitHub. {_DESFAZ_NOTA}",
     ),
     "trocar_nota": Explicacao(
-        "o texto que está nessa nota hoje sai inteiro e entra o novo; dá para desfazer",
+        "o que sai é apagado dessa nota, e ela fica só com o texto que está na tela; dá para desfazer",
         f"Confira na tela se o texto novo tem tudo o que você quer manter. {_DESFAZ_NOTA}",
         seria=True,
+    ),
+    "acrescentar_na_nota": Explicacao(
+        "o que já está nessa nota continua, e entra um texto novo; dá para desfazer",
+        f"Nada do que você escreveu é apagado. {_DESFAZ_NOTA}",
     ),
     "registrar_memoria": Explicacao(
         "fica nas suas notas e eu passo a levar isso em conta sempre; dá para desfazer",
@@ -106,8 +110,11 @@ EXPLICACOES = {
     ),
     "_salvar_rotina": Explicacao(
         "fica nas suas notas e só age quando você chamar; dá para mudar ou apagar depois",
-        "Quando você chamar, eu ainda peço o seu “sim” antes de alterar algo. Se já havia uma rotina com esse nome, "
-        "a nova fica no lugar dela.",
+        "Quando você chamar, eu ainda peço o seu “sim” antes de alterar algo.",
+    ),
+    "mudar_rotina": Explicacao(
+        "os passos de hoje saem e entram os novos; dá para desfazer",
+        f"Ela só age quando você chamar, e eu ainda peço o seu “sim” antes de alterar algo. {_DESFAZ_NOTA}",
     ),
     "_apagar_rotina": Explicacao(
         "a rotina deixa de existir e a frase dela não faz mais nada; dá para desfazer",

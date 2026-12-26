@@ -687,7 +687,7 @@ def _descrever_continuar(projeto: str) -> dict:
 
 def _recusar_continuar(projeto: str) -> dict | None:
     try:
-        _abrir(projeto)
+        _nada_solto(_abrir(projeto))
     except AgenteRecusado as erro:
         return _recusa(str(erro))
     return None
@@ -783,10 +783,10 @@ def continuar_projeto(projeto: str) -> dict:
         nome, _ = agentes_pastas.escolher(projeto)
     except AgenteRecusado as erro:
         return _recusa(str(erro))
-    resultado = _puxar_projeto(nome)
-    # Daqui para a frente o modelo le textos do projeto: neste turno, nada mais muda sem o "sim".
-    confirmacao.registrar_leitura()
+    # Os arquivos daqui sao trocados pelos do GitHub. E o modelo le textos do projeto: nada mais muda sem o "sim".
     confirmacao.exigir_neste_turno()
+    resultado = _puxar_projeto(nome)
+    confirmacao.registrar_leitura()
     if resultado.get("situacao") == confirmacao.AGUARDANDO:
         resultado["aviso"] = (
             "O projeto ainda nao foi atualizado: o sistema ja vai pedir o sim do usuario. Pode contar o resumo, que e "

@@ -41,6 +41,13 @@ INSTRUCAO_FALADA = (
     "Se o usuario pedir uma explicacao detalhada, explique por completo, em texto corrido."
 )
 
+INSTRUCAO_MUDANCAS = (
+    "Para apagar ou mudar algo que ja existe (nota, evento, rotina), chame logo a ferramenta, sem perguntar antes se "
+    "pode: o proprio sistema mostra o que muda e pede o sim, uma vez so. Pergunte antes apenas se houver mais de um "
+    "item que sirva (ex: dois dentistas) e nao der para saber qual. Nunca diga que apagou ou mudou se a ferramenta "
+    "nao confirmou."
+)
+
 DIAS_DA_SEMANA = (
     "segunda-feira",
     "terca-feira",
@@ -176,6 +183,8 @@ def _resolver_instrucao(system_instruction: str | None, pode_registrar: bool, fa
     instrucao = f"{system_instruction}\n\n{_data_e_hora()}"
     if falada:
         instrucao += f"\n\n{INSTRUCAO_FALADA}"
+    if pode_registrar:
+        instrucao += f"\n\n{INSTRUCAO_MUDANCAS}"
     return memoria.instrucao_com_memoria(instrucao, pode_registrar)
 
 

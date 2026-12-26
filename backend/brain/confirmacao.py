@@ -1,7 +1,8 @@
 """Trava contra ordens escondidas em texto escrito por outras pessoas (ex: um convite na agenda).
 
-Se o modelo recebeu esse tipo de texto no turno, as ferramentas que alteram
-algo nao executam: viram um pedido guardado aqui, e so a mensagem seguinte do
+Se o modelo recebeu esse tipo de texto no turno, ou se a acao apaga ou troca
+algo que o usuario ja tinha (`antes`, em exige_confirmacao), as ferramentas que
+alteram algo nao executam: viram um pedido guardado aqui, e so a mensagem seguinte do
 usuario (botao ou um "sim" sozinho) faz o codigo executar, com os argumentos
 guardados e sem passar pelo modelo. O estado fica so na memoria do processo: se
 ele reiniciar, o pedido se perde e nada e executado.
@@ -35,8 +36,16 @@ AGUARDANDO = "aguardando_confirmacao"
 RESPOSTA_AO_MODELO = {
     "situacao": AGUARDANDO,
     "aviso": (
-        "Nada foi feito ainda: este turno tem texto escrito por outras pessoas, entao o usuario precisa confirmar. "
+        "Nada foi feito ainda: neste turno o usuario precisa confirmar o que altera algo. "
         "O sistema ja vai mostrar o pedido e perguntar a ele. Nao diga que foi feito e nao tente de novo."
+    ),
+}
+RESPOSTA_AO_MUDAR = {
+    "situacao": AGUARDANDO,
+    "aviso": (
+        "Nada foi feito ainda: apagar ou mudar algo que ja existe sempre precisa do sim do usuario. O sistema ja vai "
+        "mostrar o que muda e perguntar a ele: nao diga que foi feito, nao peca confirmacao voce mesma e nao tente de "
+        'novo. Escreva so o que faltar do pedido; se nada faltar, escreva apenas "Certo".'
     ),
 }
 RESPOSTA_EM_ETAPAS = {
@@ -85,11 +94,23 @@ class Acao:
     argumentos: dict
     # O que aparece para o usuario: {"resumo", "titulo", "detalhes": [{"rotulo", "valor"}]}.
     # "explicacao", se houver, e o caso de explicacoes.py; sem ela vale o nome da ferramenta.
+    # "falado", se houver, sao frases inteiras que so a pergunta diz (ex: o que sai e o que entra na nota).
     descricao: dict
+    # Ver exige_confirmacao: como ler o que ele ja tinha, e o que havia na hora da pergunta.
+    antes: Callable | None = None
+    foto: object = None
 
     @property
     def explicacao(self) -> explicacoes.Explicacao:
         return explicacoes.achar(self.descricao.get("explicacao", self.nome))
+
+    def mudou(self) -> bool:
+        """Se o que ele viu na pergunta ja nao e o que existe agora. Sem conseguir conferir, vale como mudado."""
+        try:
+            return self.antes is not None and self.antes(**self.argumentos) != self.foto
+        except Exception as erro:
+            logger.warning("Nao consegui conferir %s antes de executar (%s)", self.nome, type(erro).__name__)
+            return True
 
 
 @dataclass
@@ -116,20 +137,33 @@ class Turno:
 class Pedido:
     acoes: list[Acao]
     em_etapas: bool = False
+    # O que so criava algo ja foi feito neste turno: "nao fiz nada" seria mentira.
+    parcial: bool = False
     id: str = field(default_factory=lambda: uuid.uuid4().hex)
     expira_em: float = field(default_factory=lambda: time.monotonic() + VALIDADE_SEGUNDOS)
 
     def pergunta(self) -> str:
         """Escrita pelo codigo: o texto do modelo pode ter sido induzido a descrever outra coisa."""
-        pedido = f"Ainda não fiz nada: preciso da sua confirmação para {self.resumir(self.acoes)}."
-        return " ".join([pedido, *self._explicar_por_alto(), "Posso fazer?"])
+        pedido = f"{self._abertura}: preciso da sua confirmação para {self.resumir(self.acoes)}."
+        falado = [] if len(self.acoes) > self._maximo else self._falado(self.acoes)
+        return " ".join([pedido, *falado, *self._explicar_por_alto(), "Posso fazer?"])
 
     def explicar(self) -> str:
         """A resposta a "o que é isso?": o mesmo pedido, com tudo o que se sabe de cada acao."""
-        partes = ["Ainda não fiz nada. Vou explicar melhor."]
+        partes = [f"{self._abertura}. Vou explicar melhor."]
         for explicacao, acoes in self._por_explicacao().items():
-            partes.append(f"O pedido é {_resumir(acoes, MAX_ACOES_EM_ETAPAS)}.\n\n{explicacao.inteira()}")
+            falado = [] if len(acoes) > MAX_ACOES_EM_ETAPAS else self._falado(acoes)
+            pedido = " ".join([f"O pedido é {_resumir(acoes, MAX_ACOES_EM_ETAPAS)}.", *falado])
+            partes.append(f"{pedido}\n\n{explicacao.inteira()}")
         return "\n\n".join([*partes, "Na dúvida, diga “não”. Posso fazer?"])
+
+    @property
+    def _abertura(self) -> str:
+        return "Esta parte ainda não fiz" if self.parcial else "Ainda não fiz nada"
+
+    @staticmethod
+    def _falado(acoes: list[Acao]) -> list[str]:
+        return [acao.descricao["falado"] for acao in acoes if acao.descricao.get("falado")]
 
     def _por_explicacao(self) -> dict[explicacoes.Explicacao, list[Acao]]:
         """As acoes juntas pela explicacao, para nao repetir a mesma frase."""
@@ -254,11 +288,19 @@ def foi_recusada(resultado: object) -> bool:
     return isinstance(resultado, dict) and resultado.get("situacao") == NAO_FEITO
 
 
-def exige_confirmacao(descrever: Callable[..., dict], conferir: Callable[..., dict | None] | None = None) -> Callable:
+def exige_confirmacao(
+    descrever: Callable[..., dict],
+    conferir: Callable[..., dict | None] | None = None,
+    antes: Callable[..., object] | None = None,
+) -> Callable:
     """Decorator das ferramentas que alteram algo. `descrever` recebe os mesmos argumentos e levanta erro se forem invalidos.
 
     `conferir`, se dado, devolve a recusa que a ferramenta daria agora: melhor
     dizer isso ja do que pedir um "sim" para algo que nao vai ser feito.
+
+    `antes`, se dado, devolve o que o usuario ja tem e que a acao apagaria ou
+    trocaria, ou None se ela so acrescenta. Havendo algo, a pergunta e feita
+    sempre, mesmo a pedido direto; e, no "sim", se isso mudou, nada e feito.
     """
 
     def decorar(ferramenta: Callable) -> Callable:
@@ -271,6 +313,9 @@ def exige_confirmacao(descrever: Callable[..., dict], conferir: Callable[..., di
             ligados = inspect.signature(ferramenta).bind(*args, **kwargs)
             ligados.apply_defaults()
             argumentos = dict(ligados.arguments)
+            foto = antes(**argumentos) if antes else None
+            if foto is not None:
+                exigir_neste_turno()
             if not turno.tem_texto_de_terceiros:
                 ja_alterou, turno.alterou = turno.alterou, True
                 resultado = ferramenta(*args, **kwargs)
@@ -283,8 +328,11 @@ def exige_confirmacao(descrever: Callable[..., dict], conferir: Callable[..., di
                 recusa = conferir(**argumentos) if conferir else None
                 if recusa:
                     return recusa
-                turno.acoes.append(Acao(ferramenta.__name__, ferramenta, argumentos, descrever(**argumentos)))
-            return dict(RESPOSTA_EM_ETAPAS if turno.em_etapas else RESPOSTA_AO_MODELO)
+                descricao = descrever(**argumentos)
+                turno.acoes.append(Acao(ferramenta.__name__, ferramenta, argumentos, descricao, antes, foto))
+            if turno.em_etapas:
+                return dict(RESPOSTA_EM_ETAPAS)
+            return dict(RESPOSTA_AO_MODELO if foto is None else RESPOSTA_AO_MUDAR)
 
         return executar_ou_pedir
 
@@ -298,7 +346,7 @@ def concluir_turno(turno: Turno) -> Pedido | None:
         _ultimo_pedido = None
         if not turno.acoes:
             return None
-        pedido = Pedido(turno.acoes, em_etapas=turno.em_etapas)
+        pedido = Pedido(turno.acoes, em_etapas=turno.em_etapas, parcial=bool(turno.feitas))
         _pedidos[pedido.id] = pedido
         return pedido
 
@@ -358,7 +406,9 @@ def decidir(mensagem: str, escolha: dict | None = None, opcao: dict | None = Non
             # Uma duvida nao decide nada. E, com dois turnos ao mesmo tempo, um "sim" nao diz a qual deles.
             # Mostra tudo e pergunta de novo, em um pedido novo: o botao do anterior deixa de valer.
             junto = Pedido(
-                [acao for pedido in validos for acao in pedido.acoes], em_etapas=any(p.em_etapas for p in validos)
+                [acao for pedido in validos for acao in pedido.acoes],
+                em_etapas=any(p.em_etapas for p in validos),
+                parcial=any(p.parcial for p in validos),
             )
             _pedidos[junto.id] = junto
             return Decisao(texto=junto.explicar() if duvida else junto.pergunta(), pedido=junto)
@@ -382,7 +432,11 @@ def decidir(mensagem: str, escolha: dict | None = None, opcao: dict | None = Non
 
 def _executar(pedido: Pedido) -> Decisao:
     feitas, falhas, recusas, resultados = [], [], [], []
+    # Todas antes da primeira: duas acoes do mesmo pedido podem mexer na mesma nota.
+    mudaram = [acao for acao in pedido.acoes if acao.mudou()]
     for acao in pedido.acoes:
+        if any(acao is mudada for mudada in mudaram):
+            continue
         try:
             resultado = acao.funcao(**acao.argumentos)
         except Exception as erro:
@@ -400,5 +454,10 @@ def _executar(pedido: Pedido) -> Decisao:
         partes.append(f"Pronto, acabei de {pedido.resumir(feitas)}.")
     if falhas:
         partes.append(f"Deu erro ao {pedido.resumir(falhas)}. Confira antes de pedir de novo.")
+    if mudaram:
+        partes.append(
+            f"Faltou {pedido.resumir(mudaram)}: isso mudou depois da minha pergunta, ou não consegui conferir, então não "
+            "mexi. Peça de novo e eu mostro como está agora."
+        )
     partes += recusas
     return Decisao(texto=" ".join(partes), feitas=resultados)
