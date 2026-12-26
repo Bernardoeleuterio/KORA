@@ -162,3 +162,22 @@ test("escondida ha muito tempo quase nao busca, e de noite nao busca", async (t)
     await passar(t, 60);
     assert.equal(painel.buscas, antes + 1);
 });
+
+test("no computador, avisa que terminou so com a janela fora de foco; no site, nunca", async (t) => {
+    comecar(t, "13:00");
+    const { avisos } = aba([]);
+    let foco = false;
+    document.hasFocus = () => foco;
+    window.location = { hostname: "kora.exemplo.com" };
+    await avisos.avisarPronto("A resposta está pronta.");
+    window.location.hostname = "localhost";
+    foco = true;
+    await avisos.avisarPronto("A resposta está pronta.");
+    assert.deepEqual(notificadas, []);
+    foco = false;
+    await avisos.avisarPronto("A resposta está pronta.");
+    assert.deepEqual(notificadas, ["KORA: A resposta está pronta."]);
+    avisos.ligado = false;
+    await avisos.avisarPronto("A resposta está pronta.");
+    assert.equal(notificadas.length, 1);
+});

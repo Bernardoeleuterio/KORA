@@ -102,13 +102,13 @@ botaoVoz.addEventListener("click", () => {
 atualizarBotaoVoz();
 const bomDia = new BomDia(tokenDeAcesso);
 const entrada = new Entrada(usarToken);
-new Avisos(painel);
+const avisos = new Avisos(painel);
 const agente = new AgenteNaTela(tokenDeAcesso, (quadro) => {
     const bolha = adicionarMensagem("", "kora");
     bolha.appendChild(quadro);
     chat.scrollTop = chat.scrollHeight;
     return bolha;
-});
+}, () => avisos.avisarPronto("O agente terminou a tarefa."));
 const oferta = new OfertaDeResumo({
     enviar(dados) {
         if (!conectado || socket.readyState !== WebSocket.OPEN) return false;
@@ -720,6 +720,7 @@ function receber(conteudo) {
         }
         concluirPendente();
         adicionarResposta(dados);
+        avisos.avisarPronto("A resposta está pronta.");
         painel.mostrarUso(dados.acoes);
         // A KORA pode ter mexido na agenda ou nas notas.
         if (dados.acoes && dados.acoes.length) painel.atualizar();
@@ -733,6 +734,7 @@ function receber(conteudo) {
     } else if (dados.tipo === "erro") {
         if (pendente && dados.id === pendente.id) concluirPendente();
         adicionarMensagem(`Erro: ${dados.mensagem}`, "sistema");
+        avisos.avisarPronto("Não consegui responder.");
     } else if (dados.tipo === "oferta") {
         oferta.receber(dados);
     } else if (dados.tipo === "fala") {
