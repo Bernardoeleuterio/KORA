@@ -48,14 +48,14 @@ const tarefa = (extras) => ({
 });
 const pronta = (extras) => tarefa({ estado: "terminou", mensagem: "Terminou.", ...extras });
 
-function montarTela() {
+function montarTela(aoTerminar) {
     const chat = new Elemento("main");
     const tela = new AgenteNaTela("t", (quadro) => {
         const bolha = new Elemento("div");
         bolha.append(quadro);
         chat.append(bolha);
         return bolha;
-    });
+    }, aoTerminar);
     return { chat, tela };
 }
 
@@ -129,4 +129,17 @@ test("desligado nao pergunta nada ao servidor; ligado manda o token", async () =
     tela.ligado = true;
     await tela.conferir("/agentes/cancelar", "POST");
     assert.deepEqual(pedidos, [["/agentes/cancelar", "POST", "Bearer t"]]);
+});
+
+test("avisa o fim so da tarefa que acabou com a tela aberta", () => {
+    let fins = 0;
+    const nova = () => montarTela(() => (fins += 1)).tela;
+    nova().mostrar(pronta({}));
+    assert.equal(fins, 0);
+    delete guardados.kora_agente_visto;
+    const tela = nova();
+    tela.mostrar(pronta({ estado: "rodando" }));
+    tela.mostrar(pronta({}));
+    tela.mostrar(pronta({}));
+    assert.equal(fins, 1);
 });

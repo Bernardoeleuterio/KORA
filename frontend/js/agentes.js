@@ -95,9 +95,11 @@ function montarCartaoDoAgente(tarefa, cancelar) {
 
 class AgenteNaTela {
     // `colocar(quadro)` poe o cartao no fim da conversa e devolve o elemento a remover depois.
-    constructor(token, colocar) {
+    // `aoTerminar` so e chamado se a tarefa acabou com a tela aberta.
+    constructor(token, colocar, aoTerminar = () => {}) {
         this.token = token;
         this.colocar = colocar;
+        this.aoTerminar = aoTerminar;
         this.ligado = false;
         this.tarefa = null;
         this.bolha = null;
@@ -150,6 +152,7 @@ class AgenteNaTela {
         }
         this.quadro = quadro;
         if (!andando) guardar("localStorage", CHAVE_AGENTE_VISTO, marca);
+        if (!andando && mesma) this.aoTerminar();
         this.acertarRelogio();
     }
 

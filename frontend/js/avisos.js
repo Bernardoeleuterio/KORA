@@ -19,6 +19,7 @@ class Avisos {
     static RELER_ESCONDIDA_MS = 3 * 60 * 60 * 1000;
     static RECADO_MS = 8000;
     static MAX_TITULO = 160;
+    static NESTE_PC = ["localhost", "127.0.0.1"];
 
     constructor(painel) {
         this.painel = painel;
@@ -141,8 +142,16 @@ class Avisos {
         this.compromissoNaFaixa = true;
     }
 
-    async _notificar(titulo, corpo) {
-        const opcoes = { body: corpo, icon: "icons/icon-192.png", lang: "pt-BR", dir: "auto", tag: `${titulo} ${corpo}` };
+    // No aplicativo do computador: avisa que terminou quando a janela nao esta em uso, sem mostrar o conteudo.
+    async avisarPronto(corpo) {
+        if (!Avisos.NESTE_PC.includes(window.location.hostname) || document.hasFocus()) return;
+        if (this.ligado && this._temPermissao()) await this._notificar("KORA", corpo, { renotify: true });
+    }
+
+    async _notificar(titulo, corpo, extras = {}) {
+        const opcoes = {
+            body: corpo, icon: "icons/icon-192.png", lang: "pt-BR", dir: "auto", tag: `${titulo} ${corpo}`, ...extras,
+        };
         try {
             // O Android so aceita pelo service worker, que tambem trata o toque (ver sw.js).
             const registro = await navigator.serviceWorker?.getRegistration();
