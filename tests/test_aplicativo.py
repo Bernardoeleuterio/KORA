@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from fastapi.testclient import TestClient
 
 if sys.platform != "win32":
     pytest.skip("o aplicativo so existe no Windows", allow_module_level=True)
@@ -117,6 +118,27 @@ def test_websocket_de_outro_site_e_recusado():
     pedido = {"type": "websocket", "path": "/ws", "client": ("127.0.0.1", 5000), "headers": cabecalhos}
     asyncio.run(servidor.SoDaTela(app)(pedido, receber, enviar))
     assert enviados == [{"type": "websocket.close", "code": 1008}]
+
+
+def test_so_o_aplicativo_poe_o_escritorio_na_tela():
+    original = (servidor.main.DIRETORIO_FRONTEND / "index.html").read_text(encoding="utf-8")
+    cliente = TestClient(servidor.ComEscritorio(servidor.main.app))
+    for endereco in ("/", "/index.html"):
+        pagina = cliente.get(endereco)
+        # Uma pagina so pode aparecer dentro da KORA, e nenhuma outra regra muda.
+        assert pagina.headers["content-security-policy"] == "frame-src http://127.0.0.1:8050"
+        assert pagina.headers["cache-control"] == "no-cache"
+        linhas = pagina.text.splitlines()
+        a_mais = [linha for linha in linhas if "/aplicativo/" in linha]
+        assert len(a_mais) == 2
+        assert [linha for linha in linhas if linha not in a_mais] == original.splitlines()
+    for nome, tipo in (("js", "text/javascript"), ("css", "text/css")):
+        arquivo = cliente.get(f"/aplicativo/escritorio.{nome}")
+        assert arquivo.status_code == 200
+        assert arquivo.headers["content-type"].startswith(tipo)
+    assert f'ENDERECO = "{servidor.ESCRITORIO}"' in cliente.get("/aplicativo/escritorio.js").text
+    assert "content-security-policy" not in cliente.get("/js/app.js").headers
+    assert cliente.get("/aplicativo/servidor.py").status_code == 404
 
 
 def test_uma_copia_por_vez():

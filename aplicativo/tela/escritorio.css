@@ -1,0 +1,19 @@
+/* O botao no topo e o escritorio por cima da conversa, que continua viva embaixo */
+.botao-escritorio { display: flex; align-items: center; gap: 9px; min-height: 40px; padding: 0 14px; border-radius: var(--raio); font-size: 14px; color: var(--apagado); white-space: nowrap; }
+.botao-escritorio:hover { background: var(--painel); color: var(--texto); }
+.no-escritorio .botao-escritorio { border: 1px solid var(--cor); color: var(--texto); }
+.escritorio-anuncio { flex: 1; min-width: 0; text-align: right; }
+.escritorio-anuncio + .botao-escritorio + .botao-avisos { margin-left: 0; }
+.escritorio-recado { max-width: 100%; min-height: 40px; padding: 0 14px; border-radius: var(--raio); background: var(--cor); color: #140606; font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.escritorio { position: relative; z-index: 3; grid-area: 2 / 1 / -1 / -1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; min-height: 0; overflow: hidden; background: var(--fundo); border: 1px solid var(--linha); border-radius: var(--raio); }
+.escritorio p { font-size: 18px; }
+.escritorio iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+/* Sem tamanho, o rosto para de desenhar (ver _animar, em visualizer.js) */
+.no-escritorio #orbe { display: none; }
+
+@media (max-width: 959px) {
+    .hud:not(.no-escritorio) .botao-escritorio { width: 44px; height: 44px; padding: 0; justify-content: center; }
+    .hud:not(.no-escritorio) .botao-escritorio span, .no-escritorio .botao-escritorio .icone { display: none; }
+    .no-escritorio .topo { gap: 8px; }
+}
