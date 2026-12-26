@@ -47,3 +47,16 @@ def test_navegador_sempre_confere_se_o_arquivo_mudou():
         assert inteiro.headers["cache-control"] == "no-cache"
         igual = cliente.get(endereco, headers={"If-None-Match": inteiro.headers["etag"]})
         assert (igual.status_code, igual.headers["cache-control"]) == (304, "no-cache")
+
+
+def test_o_site_nao_sabe_do_escritorio_3d():
+    # O botao e a permissao da moldura so existem no aplicativo do computador (ver aplicativo/servidor.py).
+    cliente = TestClient(main.app)
+    for endereco in ("/", "/index.html"):
+        pagina = cliente.get(endereco)
+        assert pagina.content == (main.DIRETORIO_FRONTEND / "index.html").read_bytes()
+        assert "content-security-policy" not in pagina.headers
+    for nome in ("escritorio.js", "escritorio.css"):
+        assert cliente.get(f"/aplicativo/{nome}").status_code == 404
+    textos = [a.read_text(encoding="utf-8").lower() for a in main.DIRETORIO_FRONTEND.rglob("*") if a.suffix in (".js", ".css", ".html")]
+    assert not any("escritorio" in texto or ":8050" in texto for texto in [*textos, cliente.get("/sw.js").text])

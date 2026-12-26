@@ -6,15 +6,50 @@ Uso (so pelo iniciador.py): python -m aplicativo.servidor PORTA PID_DO_INICIADOR
 import os
 import sys
 import threading
+from pathlib import Path
 
 import uvicorn
-from starlette.responses import PlainTextResponse
+from starlette.responses import FileResponse, HTMLResponse, PlainTextResponse
 
 from aplicativo import windows
-from backend import main
+from backend import main, tela_offline
 from backend.brain import piloto
 
 SEGUNDOS_PARA_ENCERRAR = 3
+
+# O escritorio 3D, outro programa deste PC (o mesmo endereco esta em tela/escritorio.js).
+ESCRITORIO = "http://127.0.0.1:8050"
+TELA = Path(__file__).parent / "tela"
+DO_ESCRITORIO = {"/aplicativo/escritorio.js": "text/javascript", "/aplicativo/escritorio.css": "text/css"}
+MARCAS = {
+    "</head>": '    <link rel="stylesheet" href="/aplicativo/escritorio.css" />\n</head>',
+    "</body>": '    <script src="/aplicativo/escritorio.js"></script>\n</body>',
+}
+
+
+class ComEscritorio:
+    """Poe o botao do escritorio na tela. Fica aqui, e nao em frontend/, para o site nao mudar em nada."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send) -> None:
+        app = self.app
+        if scope["type"] == "http" and scope["method"] == "GET":
+            if scope["path"] in ("/", "/index.html"):
+                # A unica pagina que pode aparecer dentro da KORA.
+                so_ele = {"Content-Security-Policy": f"frame-src {ESCRITORIO}"}
+                app = HTMLResponse(self._pagina(), headers={**tela_offline.CABECALHOS, **so_ele})
+            elif scope["path"] in DO_ESCRITORIO:
+                tipo = DO_ESCRITORIO[scope["path"]]
+                app = FileResponse(TELA / Path(scope["path"]).name, media_type=tipo, headers=tela_offline.CABECALHOS)
+        await app(scope, receive, send)
+
+    def _pagina(self) -> str:
+        pagina = (main.DIRETORIO_FRONTEND / "index.html").read_text(encoding="utf-8")
+        for marca, com_escritorio in MARCAS.items():
+            pagina = pagina.replace(marca, com_escritorio)
+        return pagina
 
 
 class SoDaTela:
@@ -44,7 +79,7 @@ class SoDaTela:
 
 
 def ligar(porta: int, iniciador: int) -> None:
-    app = SoDaTela(main.app, os.environ.pop("KORA_APLICATIVO_MARCA", ""))
+    app = SoDaTela(ComEscritorio(main.app), os.environ.pop("KORA_APLICATIVO_MARCA", ""))
     servidor = uvicorn.Server(
         uvicorn.Config(
             app,
