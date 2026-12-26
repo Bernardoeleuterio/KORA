@@ -109,6 +109,9 @@ KORA_AGENTES_PASTAS = os.getenv("KORA_AGENTES_PASTAS", "")
 # Onde ficam as copias de cada tarefa. Vazio: a pasta KORA\agentes dos dados de programas do usuario.
 KORA_AGENTES_COPIAS = os.getenv("KORA_AGENTES_COPIAS", "").strip()
 
+# Levar um projeto de um computador para o outro pelo GitHub, nas pastas de KORA_AGENTES_PASTAS (ver brain/projetos.py).
+KORA_PROJETOS = os.getenv("KORA_PROJETOS", "nao").strip().lower() == "sim"
+
 # Conectores MCP (ver brain/conectores.py), em JSON: na variavel (site) ou no arquivo, que o git
 # ignora (PC). Sem nenhum dos dois, desligado.
 KORA_CONECTORES = os.getenv("KORA_CONECTORES", "").strip()

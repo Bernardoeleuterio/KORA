@@ -24,7 +24,7 @@ from backend import config
 from backend.brain import confirmacao
 
 DESLIGADO = "O modo piloto esta desligado neste computador"
-RECUSA = "Com o modo piloto ou os agentes ligados, a KORA so atende neste computador."
+RECUSA = "Com o modo piloto, os agentes ou os projetos ligados, a KORA so atende neste computador."
 
 
 def _neste_windows() -> bool:
@@ -41,8 +41,12 @@ def agentes_ligados() -> bool:
     return config.KORA_AGENTES and _neste_windows()
 
 
+def projetos_ligados() -> bool:
+    return config.KORA_PROJETOS and _neste_windows()
+
+
 def so_neste_pc() -> bool:
-    return ligado() or agentes_ligados()
+    return ligado() or agentes_ligados() or projetos_ligados()
 
 
 # --- Quem pode falar com o servidor ---

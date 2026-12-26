@@ -31,6 +31,7 @@ from backend.brain import (
     painel,
     pesquisa,
     piloto,
+    projetos,
     rotinas,
     resumo_do_dia,
     tools,
@@ -165,7 +166,7 @@ def _perguntar_ao_gemini(
     lembrados = []
     if texto and do_assunto:
         texto, lembrados = lembretes.completar_resposta(texto, do_assunto)
-    if pedido and all(acao.nome in (*tools.FERRAMENTAS_DE_ROTINA, *agentes.COM_SIM) for acao in pedido.acoes):
+    if pedido and all(acao.nome in (*tools.FERRAMENTAS_DE_ROTINA, *agentes.COM_SIM, *projetos.COM_SIM) for acao in pedido.acoes):
         # O modelo costuma dizer que ja salvou; a pergunta conta tudo.
         texto = ""
     if turno.pesquisa:

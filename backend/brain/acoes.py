@@ -3,7 +3,7 @@
 from urllib.parse import quote
 
 from backend import config
-from backend.brain import agentes, conectores, confirmacao, conversas, lembretes, opcoes, piloto, rotinas
+from backend.brain import agentes, conectores, confirmacao, conversas, lembretes, opcoes, piloto, projetos, rotinas
 
 MAX_NOTAS_POR_BUSCA = 5
 
@@ -94,6 +94,8 @@ def descrever(nome: str, args: dict, resultado: object) -> list[dict]:
     if nome in piloto.ICONES and isinstance(resultado, dict):
         return [_acao(piloto.ICONES[nome], resultado["feito"])]
     if uso := agentes.descrever_uso(nome, resultado):
+        return [_acao(*uso)]
+    if uso := projetos.descrever_uso(nome, resultado):
         return [_acao(*uso)]
     if uso := conectores.descrever_uso(nome):
         return [_acao("🔌", uso)]
