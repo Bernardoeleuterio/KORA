@@ -81,8 +81,14 @@ def test_modelo_reserva_nao_recebe_o_piloto(ligado):
 @pytest.mark.parametrize(
     ("chamada", "pergunta", "acao"),
     [
-        (ABRIR_APP, "abrir o aplicativo “Éditor” neste computador", "Abriu Éditor"),
-        (ABRIR_SITE, "abrir o site “www.exemplo.com” no navegador", "Abriu o site www.exemplo.com"),
+        (
+            ABRIR_APP,
+            "abrir o aplicativo “Éditor” neste computador. Só abre o programa neste computador; para voltar atrás, é só "
+            "fechar",
+            "Abriu Éditor",
+        ),
+        (ABRIR_SITE, "abrir o site “www.exemplo.com” no navegador. Atenção: esse site recebe o endereço inteiro que "
+         "está na tela, e isso não dá para desfazer; se não conhece o site, diga não", "Abriu o site www.exemplo.com"),
     ],
 )
 def test_abrir_sempre_espera_o_sim(monkeypatch, mundo, ligado, windows_de_mentira, chamada, pergunta, acao):  # noqa: F811

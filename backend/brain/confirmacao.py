@@ -20,6 +20,8 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 
+from backend.brain import explicacoes
+
 logger = logging.getLogger("kora.confirmacao")
 
 VALIDADE_SEGUNDOS = 5 * 60
@@ -27,6 +29,7 @@ MAX_CARACTERES_NA_PERGUNTA = 120
 MAX_ACOES_NA_PERGUNTA = 3
 # Em um turno de etapas a pergunta diz tudo o que o "sim" libera, ate este tanto.
 MAX_ACOES_EM_ETAPAS = 6
+ROTULO_DA_EXPLICACAO = "O que acontece"
 
 AGUARDANDO = "aguardando_confirmacao"
 RESPOSTA_AO_MODELO = {
@@ -61,6 +64,18 @@ RECUSAS = {
     "nao obrigado", "nao obrigada", "melhor nao", "claro que nao", "cancela", "nao cancela", "cancelar",
     "pode cancelar", "deixa", "deixa pra la", "esquece", "negativo",
 }  # fmt: skip
+# Tambem so a frase inteira. Nenhuma confirma nem cancela: a KORA explica e continua esperando.
+DUVIDAS = {
+    "o que e isso", "que isso", "que e isso", "o que que e isso", "o que e", "o que e isso ai", "o que isso faz",
+    "o que isso significa", "o que quer dizer isso", "o que isso quer dizer", "o que vai acontecer", "o que acontece",
+    "o que pode dar errado", "qual o risco", "qual e o risco", "tem risco", "e perigoso", "da para desfazer",
+    "da pra desfazer", "como assim", "explica", "me explica", "explica isso", "me explica isso", "explica melhor",
+    "me explica melhor", "explica isso melhor", "explica de novo", "me explica de novo", "explique", "explique melhor",
+    "pode explicar", "pode me explicar", "pode explicar melhor", "nao entendi", "nao entendi nada", "nao entendi isso",
+    "nao entendi direito", "eu nao entendi", "repete", "repete por favor",
+}  # fmt: skip
+_UMA_DUVIDA = "|".join(sorted(DUVIDAS, key=len, reverse=True))
+_SO_DUVIDAS = re.compile(rf"(?:(?:mas|espera|calma) )*(?:{_UMA_DUVIDA})(?: (?:{_UMA_DUVIDA}|por favor))*")
 
 
 @dataclass
@@ -69,7 +84,12 @@ class Acao:
     funcao: Callable
     argumentos: dict
     # O que aparece para o usuario: {"resumo", "titulo", "detalhes": [{"rotulo", "valor"}]}.
+    # "explicacao", se houver, e o caso de explicacoes.py; sem ela vale o nome da ferramenta.
     descricao: dict
+
+    @property
+    def explicacao(self) -> explicacoes.Explicacao:
+        return explicacoes.achar(self.descricao.get("explicacao", self.nome))
 
 
 @dataclass
@@ -101,10 +121,41 @@ class Pedido:
 
     def pergunta(self) -> str:
         """Escrita pelo codigo: o texto do modelo pode ter sido induzido a descrever outra coisa."""
-        return f"Ainda não fiz nada: preciso da sua confirmação para {self.resumir(self.acoes)}. Posso fazer?"
+        pedido = f"Ainda não fiz nada: preciso da sua confirmação para {self.resumir(self.acoes)}."
+        return " ".join([pedido, *self._explicar_por_alto(), "Posso fazer?"])
+
+    def explicar(self) -> str:
+        """A resposta a "o que é isso?": o mesmo pedido, com tudo o que se sabe de cada acao."""
+        partes = ["Ainda não fiz nada. Vou explicar melhor."]
+        for explicacao, acoes in self._por_explicacao().items():
+            partes.append(f"O pedido é {_resumir(acoes, MAX_ACOES_EM_ETAPAS)}.\n\n{explicacao.inteira()}")
+        return "\n\n".join([*partes, "Na dúvida, diga “não”. Posso fazer?"])
+
+    def _por_explicacao(self) -> dict[explicacoes.Explicacao, list[Acao]]:
+        """As acoes juntas pela explicacao, para nao repetir a mesma frase."""
+        grupos = {}
+        for acao in self.acoes:
+            grupos.setdefault(acao.explicacao, []).append(acao)
+        return grupos
+
+    def _explicar_por_alto(self) -> list[str]:
+        """Vem depois dos nomes, que podem ser de outras pessoas. Se a lista so esta na tela, os avisos serios ficam."""
+        so_na_tela = len(self.acoes) > self._maximo
+        frases = []
+        for explicacao, acoes in self._por_explicacao().items():
+            if explicacao.seria:
+                quais = f", em {'uma' if len(acoes) == 1 else len(acoes)} delas" if so_na_tela else ""
+                frases.append(f"Atenção{quais}: {explicacao.frase}.")
+            elif not so_na_tela:
+                frases.append(f"{explicacoes.maiuscula(explicacao.frase)}.")
+        return [*frases, "Para ouvir melhor cada uma, diga “explica”."] if so_na_tela else frases
+
+    @property
+    def _maximo(self) -> int:
+        return MAX_ACOES_EM_ETAPAS if self.em_etapas else MAX_ACOES_NA_PERGUNTA
 
     def resumir(self, acoes: list[Acao]) -> str:
-        return _resumir(acoes, MAX_ACOES_EM_ETAPAS if self.em_etapas else MAX_ACOES_NA_PERGUNTA)
+        return _resumir(acoes, self._maximo)
 
     def perguntar_depois_de(self, texto: str | None) -> str:
         if not texto:
@@ -116,7 +167,17 @@ class Pedido:
     def para_tela(self) -> dict:
         return {
             "id": self.id,
-            "acoes": [{chave: acao.descricao[chave] for chave in ("titulo", "detalhes")} for acao in self.acoes],
+            "acoes": [
+                {
+                    "titulo": acao.descricao["titulo"],
+                    # Por ultimo, perto dos botoes e depois do que outras pessoas escreveram.
+                    "detalhes": [
+                        *acao.descricao["detalhes"],
+                        {"rotulo": ROTULO_DA_EXPLICACAO, "valor": acao.explicacao.inteira()},
+                    ],
+                }
+                for acao in self.acoes
+            ],
         }
 
 
@@ -267,6 +328,11 @@ def _normalizar(texto: str) -> str:
     return " ".join(palavra for palavra in palavras if palavra not in ("kora", "cora"))  # "Cora" vem da fala
 
 
+def _tem_duvida(frase: str) -> bool:
+    """`frase` ja normalizada. So aqui o "?" nao conta: "sim?" continua sem confirmar."""
+    return _SO_DUVIDAS.fullmatch(" ".join(frase.replace("?", " ").split())) is not None
+
+
 def decidir(mensagem: str, escolha: dict | None = None, opcao: dict | None = None) -> Decisao:
     """Resolve o pedido pendente com a mensagem do usuario ou com o botao da tela (`escolha`: {"id", "aceita"}).
 
@@ -278,28 +344,29 @@ def decidir(mensagem: str, escolha: dict | None = None, opcao: dict | None = Non
         # Quem retira o pedido da lista e o unico que pode executa-lo.
         if escolha is None:
             frase = _normalizar(mensagem) if opcao is None else ""
-            aceita, recusa = frase in CONFIRMACOES, frase in RECUSAS
+            aceita, recusa, duvida = frase in CONFIRMACOES, frase in RECUSAS, _tem_duvida(frase)
             pedidos = list(_pedidos.values())
             _pedidos.clear()
         else:
             aceita = escolha.get("aceita") is True
-            recusa = not aceita
+            recusa, duvida = not aceita, False
             retirado = _pedidos.pop(str(escolha.get("id")), None)
             pedidos = [retirado] if retirado else []
         validos = [pedido for pedido in pedidos if pedido.expira_em > time.monotonic()]
 
-        if aceita and len(validos) > 1:
-            # Dois turnos ao mesmo tempo: um "sim" nao diz a qual deles. Mostra tudo e pergunta de novo.
+        if validos and (duvida or (aceita and len(validos) > 1)):
+            # Uma duvida nao decide nada. E, com dois turnos ao mesmo tempo, um "sim" nao diz a qual deles.
+            # Mostra tudo e pergunta de novo, em um pedido novo: o botao do anterior deixa de valer.
             junto = Pedido(
                 [acao for pedido in validos for acao in pedido.acoes], em_etapas=any(p.em_etapas for p in validos)
             )
             _pedidos[junto.id] = junto
-            return Decisao(texto=junto.pergunta(), pedido=junto)
+            return Decisao(texto=junto.explicar() if duvida else junto.pergunta(), pedido=junto)
         if pedidos:
             _ultimo_pedido = "feito" if aceita and validos else "sem_efeito"
         ultimo = _ultimo_pedido
 
-    if pedidos and (aceita or recusa):
+    if pedidos and (aceita or recusa or duvida):
         if not validos:
             return Decisao(texto=PEDIDO_SEM_EFEITO)
         if recusa:

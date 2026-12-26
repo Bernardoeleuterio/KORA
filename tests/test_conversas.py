@@ -89,7 +89,7 @@ def test_mostra_o_texto_exato_e_so_grava_com_o_sim(vault, modelo, monkeypatch): 
     assert "preciso da sua confirmação para guardar nas notas o resumo da conversa" in resposta.texto
     assert resposta.acoes == [] and not (vault / NOTA).exists()
     (acao,) = resposta.confirmacao["acoes"]
-    assert acao["detalhes"] == [{"rotulo": "Nota nova", "valor": NOTA}, {"rotulo": "Texto", "valor": NOTA_NOVA}]
+    assert acao["detalhes"][:-1] == [{"rotulo": "Nota nova", "valor": NOTA}, {"rotulo": "Texto", "valor": NOTA_NOVA}]
 
     # O "sim" depois da meia-noite grava o que ele leu, no dia que ele leu.
     monkeypatch.setattr(conversas, "_agora", lambda: AGORA.replace(day=11, hour=0))
@@ -110,7 +110,7 @@ def test_acrescenta_sem_mexer_no_que_ja_existe(vault, modelo):  # noqa: F811
     antes = "minha nota, sem frontmatter  \n\n## Do Bernardo\n\ntexto"
     _escrever(vault, NOTA, antes)
 
-    detalhes = _guardar(modelo).confirmacao["acoes"][0]["detalhes"]
+    detalhes = _guardar(modelo).confirmacao["acoes"][0]["detalhes"][:-1]
     assert detalhes == [{"rotulo": "No fim da nota", "valor": NOTA}, {"rotulo": "Texto", "valor": TEXTO}]
     main._responder("sim")
 

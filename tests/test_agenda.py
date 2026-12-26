@@ -273,7 +273,7 @@ def test_confirmacao_confere_de_novo_e_explica_ao_usuario(usar, monkeypatch, tmp
     falsa = usar()
     resultado, pedido = _pedir_com_a_trava(_criar)
     assert resultado["situacao"] == confirmacao.AGUARDANDO
-    assert "criar o evento “Reunião” em 15/08/2030 às 15:00. Posso fazer?" in pedido.pergunta()
+    assert "criar o evento “Reunião” em 15/08/2030 às 15:00. Entra só na sua Google Agenda, e dá para desfazer. Posso fazer?" in pedido.pergunta()
 
     # O horario foi ocupado entre o pedido e o "sim".
     falsa.itens["dentista"] = copy.deepcopy(DENTISTA)
@@ -302,8 +302,11 @@ def test_trava_ao_mudar_mostra_antes_e_depois_e_executa(usar):
 
     _, pedido = _pedir_com_a_trava(lambda: tools.mudar_evento_agenda("dentista", "2030-08-16"))
 
-    assert "mudar o evento “Dentista” para 16/08/2030 às 15:00. Posso fazer?" in pedido.pergunta()
-    assert pedido.para_tela()["acoes"][0]["detalhes"] == [
+    assert (
+        "mudar o evento “Dentista” para 16/08/2030 às 15:00. Atenção: a mudança aparece também na agenda dos convidados"
+        in pedido.pergunta()
+    )
+    assert pedido.para_tela()["acoes"][0]["detalhes"][:-1] == [
         {"rotulo": "Evento", "valor": "Dentista"},
         {"rotulo": "Antes", "valor": "15/08/2030 às 15:00 até 15/08/2030 às 16:00"},
         {"rotulo": "Depois", "valor": "16/08/2030 às 15:00 até 16/08/2030 às 16:00"},

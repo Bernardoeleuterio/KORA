@@ -96,11 +96,17 @@ def _descrever_nota(caminho_relativo: str, conteudo: str) -> dict:
     try:
         obsidian_tool.read_note(caminho_relativo)
     except FileNotFoundError:
-        return {"resumo": f"criar a nota “{nome}”", "titulo": "Criar nota", "detalhes": detalhes}
+        return {
+            "resumo": f"criar a nota “{nome}”",
+            "titulo": "Criar nota",
+            "detalhes": detalhes,
+            "explicacao": "criar_nota",
+        }
     return {
         "resumo": f"trocar todo o texto da nota “{nome}”",
         "titulo": "Trocar todo o texto de uma nota que já existe",
         "detalhes": detalhes,
+        "explicacao": "trocar_nota",
     }
 
 
@@ -250,6 +256,7 @@ def _descrever_mudanca(
             convidados="a mudança aparece na agenda deles também" if antes["tem_convidados"] else "",
             conflito=CONFLITO_AUTORIZADO if marcar_mesmo_com_conflito else "",
         ),
+        "explicacao": "mudar_evento_com_convidados" if antes["tem_convidados"] else "mudar_evento_agenda",
     }
 
 

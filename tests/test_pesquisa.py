@@ -460,7 +460,8 @@ def test_depois_de_ler_uma_nota_a_pesquisa_mostra_o_texto_exato_e_espera_o_sim(r
     resposta = main._responder("le a nota de saude e pesquisa")
 
     assert rede.buscas == []
-    assert resposta.confirmacao["acoes"][0]["detalhes"] == [{"rotulo": "Pesquisa", "valor": texto}]
+    assert resposta.confirmacao["acoes"][0]["detalhes"][:-1] == [{"rotulo": "Pesquisa", "valor": texto}]
+    assert "Atenção: essa pergunta sai para a internet, e isso não dá para desfazer." in resposta.texto
 
     rede[PADRAO] = [_erro(400), _texto(ACHADO)]
     depois = main._responder("sim")

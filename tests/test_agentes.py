@@ -243,6 +243,8 @@ def test_toda_tarefa_espera_o_sim_com_agente_pasta_modo_e_pedido_exato(oficina):
         assert detalhes["O que ele pode fazer"].startswith(modo)
         assert detalhes["Pedido"] == "corrige o *título*\nda página"
         assert "mandar o Claude" in pedido.pergunta()
+        assert ("trabalha sozinho em uma cópia do projeto e pode errar" in pedido.pergunta()) is editar
+        assert "vai para a empresa dele, e isso não" in pedido.pergunta() or not editar
     assert oficina.registro == [] and agentes._ultima is None
     assert confirmacao.decidir("não").feitas == []
     assert oficina.registro == [] and not (oficina.raiz / "copias").exists()
