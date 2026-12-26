@@ -25,6 +25,7 @@ from backend.brain import (
     pedacos,
     pesquisa,
     piloto,
+    projetos,
     rotinas,
     silencio,
     resumo_do_dia,
@@ -614,6 +615,7 @@ FERRAMENTAS = [
     # So no computador do dono, com KORA_PILOTO=sim e KORA_AGENTES=sim; no site, listas vazias.
     *piloto.ferramentas(),
     *agentes.ferramentas(),
+    *projetos.ferramentas(),
 ]
 
 

@@ -95,6 +95,7 @@ def sem_agente_de_verdade(monkeypatch):
 
     monkeypatch.setattr(config, "KORA_AGENTES", False)
     monkeypatch.setattr(config, "KORA_AGENTES_PASTAS", "")
+    monkeypatch.setattr(config, "KORA_PROJETOS", False)
     monkeypatch.setattr(agentes_programas, "comando_do", recusar)
     monkeypatch.setattr(agentes, "PORTA_DO_ESCRITORIO", None)
     monkeypatch.setattr(agentes, "_ultima", None)
