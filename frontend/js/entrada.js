@@ -45,6 +45,24 @@ function nomeDoAparelho({ userAgent = "", maxTouchPoints = 0 }) {
     return /Macintosh/.test(userAgent) ? "Mac" : "Aparelho";
 }
 
+// O servidor aceita este token? O /ws recusa com o codigo 1008, mas no Render ele se perde: a conexao so cai,
+// com 1006, uns 20 s depois. So o 401 e um "nao" ("recusado"). Erro de rede ou 5xx e o servidor acordando, e
+// 404 e a KORA sem senha: nos dois a resposta e "", e quem decide e a conexao.
+async function perguntarAcesso(token) {
+    // O cabecalho nao leva estes caracteres, ou perde o espaco das pontas: a resposta seria sobre outra senha.
+    if (token !== token.trim() || /[^\x20-\xff]/.test(token)) return "sem conferir";
+    try {
+        const headers = token ? { Authorization: `Bearer ${token}` } : {};
+        const resposta = await fetch("/entrada/aparelhos", { headers, cache: "no-store" });
+        if (resposta.status === 401) return "recusado";
+        // Em JSON, o 503 e da propria KORA, que nao conseguiu ler os aparelhos; o do Render e uma pagina.
+        const daKora = (resposta.headers.get("content-type") || "").includes("json");
+        return resposta.status === 503 && daKora ? "sem conferir" : "";
+    } catch {
+        return "";
+    }
+}
+
 class Entrada {
     constructor(usarToken) {
         this.usarToken = usarToken;
@@ -348,5 +366,5 @@ class Entrada {
 
 // Nos testes (Node) ha `module`; no navegador, as funcoes ficam globais.
 if (typeof module !== "undefined") {
-    module.exports = { deBase64url, paraBase64url, lerOpcoes, escreverCredencial, nomeDoAparelho, Entrada };
+    module.exports = { deBase64url, paraBase64url, lerOpcoes, escreverCredencial, nomeDoAparelho, perguntarAcesso, Entrada };
 }
