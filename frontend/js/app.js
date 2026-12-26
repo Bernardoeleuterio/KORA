@@ -645,6 +645,17 @@ function usarToken(token) {
     conectar();
 }
 
+function recusarAcesso() {
+    tokenRecusado = true;
+    // Outra aba pode ja ter entrado de novo e guardado um que vale.
+    if (lerGuardado("localStorage", "kora_token") === tokenDeAcesso) guardar("localStorage", "kora_token", null);
+    mostrarStatus("Sem acesso");
+    // A mensagem pendente espera: vai assim que a pessoa entrar.
+    atualizarEntrada();
+    atualizarOrbe();
+    entrada.pedir(tokenDeAcesso !== "");
+}
+
 function conectar() {
     clearTimeout(temporizadorReconexao);
     clearTimeout(temporizadorPong);
@@ -664,26 +675,31 @@ function conectar() {
     socket = novo;
     if (anterior) anterior.close();
 
+    // Junto com a conexao, para nao atrasar quem ja tem acesso.
+    const token = tokenDeAcesso;
+    let acesso = "";
+    perguntarAcesso(token).then((resposta) => {
+        // Enquanto isso, a conexao pode ter aberto, ou a pessoa ter tentado outra senha.
+        if (conectado || tokenRecusado || token !== tokenDeAcesso) return;
+        acesso = resposta;
+        if (acesso !== "recusado") return;
+        recusarAcesso();
+        socket.close();
+    });
+
     novo.addEventListener("message", (evento) => {
         if (novo === socket) receber(evento.data);
     });
     novo.addEventListener("close", (evento) => {
-        if (novo !== socket) return;
+        if (novo !== socket || tokenRecusado) return;
         conectado = false;
         encerrarRecebimentoDaFala();
         if (evento.code === 1008) {
-            tokenRecusado = true;
-            // Outra aba pode ja ter entrado de novo e guardado um que vale.
-            if (lerGuardado("localStorage", "kora_token") === tokenDeAcesso) guardar("localStorage", "kora_token", null);
-            mostrarStatus("Sem acesso");
-            // A mensagem pendente espera: vai assim que a pessoa entrar.
-            atualizarEntrada();
-            atualizarOrbe();
-            entrada.pedir(tokenDeAcesso !== "");
+            recusarAcesso();
             return;
         }
         mostrarDesconexao();
-        if (evento.code === 1013) entrada.semConferir();
+        if (evento.code === 1013 || acesso === "sem conferir") entrada.semConferir();
         conferirRede();
         const espera = Math.min(1000 * 2 ** tentativas, ESPERA_MAXIMA_MS);
         tentativas += 1;

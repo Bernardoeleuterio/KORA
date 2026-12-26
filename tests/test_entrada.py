@@ -338,6 +338,37 @@ def test_sessao_alterada(cliente, sessao):
         assert erro.value.code == 1008
 
 
+def _perguntar(cliente, token):
+    """O que a tela faz antes de o /ws responder (perguntarAcesso, em entrada.js)."""
+    return cliente.get("/entrada/aparelhos", headers=_bearer(token) if token else {})
+
+
+def test_a_tela_sabe_por_http_que_foi_recusada(cliente, aparelho, sessao, monkeypatch, caplog):
+    caplog.set_level(logging.DEBUG)
+    vencida = f"kora1.{sessao.split('.')[1]}.{int(time.time()) - 1}"
+    vencida += f".{entrada._assinar_sessao(vencida)}"
+    recusas = [_perguntar(cliente, ruim) for ruim in (None, "senha-antiga", vencida, sessao[:-1] + "x")]
+    assert [_perguntar(cliente, bom).status_code for bom in (SENHA, sessao)] == [200, 200]
+    assert cliente.delete(f"/entrada/aparelhos/{sessao.split('.')[1]}", headers=COM_SENHA).status_code == 200
+    recusas.append(_perguntar(cliente, sessao))
+    monkeypatch.setattr(config, "KORA_ACCESS_TOKEN", "outra-senha")
+    recusas.append(_perguntar(cliente, SENHA))
+    # A mesma resposta para tudo: nao diz o que estava errado.
+    assert {(r.status_code, r.text) for r in recusas} == {(401, recusas[0].text)}
+    assert not any(segredo in caplog.text for segredo in (SENHA, "senha-antiga", sessao, vencida))
+
+
+def test_a_pergunta_da_tela_sem_senha_configurada_e_com_o_git_fora(cliente, sessao, cofre, monkeypatch):
+    _reiniciar(monkeypatch)
+    _git_fora(monkeypatch, cofre)
+    resposta = _perguntar(cliente, sessao)
+    # O JSON diferencia este 503 do que o Render manda enquanto acorda.
+    assert resposta.status_code == 503 and "json" in resposta.headers["content-type"]
+    assert _perguntar(cliente, None).status_code == 401
+    monkeypatch.setattr(config, "KORA_ACCESS_TOKEN", "")
+    assert [_perguntar(cliente, token).status_code for token in (None, sessao)] == [404, 404]
+
+
 def test_trocar_a_senha_derruba_sessoes_e_aparelhos(cliente, aparelho, sessao, monkeypatch):
     monkeypatch.setattr(config, "KORA_ACCESS_TOKEN", "outra-senha")
     _reiniciar(monkeypatch)
