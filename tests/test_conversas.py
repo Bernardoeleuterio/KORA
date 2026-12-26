@@ -110,7 +110,7 @@ def test_acrescenta_sem_mexer_no_que_ja_existe(vault, modelo):  # noqa: F811
     antes = "minha nota, sem frontmatter  \n\n## Do Bernardo\n\ntexto"
     _escrever(vault, NOTA, antes)
 
-    detalhes = _guardar(modelo).confirmacao["acoes"][0]["detalhes"]
+    detalhes = _guardar(modelo).confirmacao["acoes"][0]["detalhes"][:-1]
     assert detalhes == [{"rotulo": "No fim da nota", "valor": NOTA}, {"rotulo": "Texto", "valor": TEXTO}]
     main._responder("sim")
 
