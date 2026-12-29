@@ -26,6 +26,9 @@ class Elemento {
     remove() {
         this.pai.filhos = this.pai.filhos.filter((filho) => filho !== this);
     }
+    getAttribute(nome) {
+        return this.atributos[nome] ?? null;
+    }
     setAttribute(nome, valor) {
         this.atributos[nome] = valor;
     }
@@ -41,20 +44,39 @@ class Elemento {
 }
 const EscritorioNaTela = require("../../aplicativo/tela/escritorio.js");
 
-function montar(t, { ligado = true } = {}) {
+function montar(t, { ligado = true, estreita = false, guardado = null } = {}) {
     t.mock.timers.enable({ apis: ["setTimeout"] });
-    const [hud, topo, conversa, chat, faixa, campo, avisos, recadoDaFaixa] = Array.from({ length: 8 }, () => new Elemento("div"));
+    const [hud, topo, lateral, conversa, chat, faixa, campo, avisos, recadoDaFaixa, ligacao, chamado, orbe] = Array.from(
+        { length: 12 }, () => new Elemento("div")
+    );
     topo.append(avisos);
-    hud.append(topo, conversa);
-    hud.achados = { ".topo": topo };
+    ligacao.append(chamado);
+    hud.append(topo, lateral, conversa);
+    hud.achados = { ".topo": topo, ".lateral": lateral };
     faixa.achados = { p: recadoDaFaixa };
     faixa.hidden = true;
-    const partes = { chat, "aviso-agenda": faixa, "botao-avisos": avisos, "campo-mensagem": campo };
-    const cena = { hud, conversa, chat, campo, faixa, recadoDaFaixa, ligado, pedidos: [], teclas: {}, dialogo: null };
+    const partes = { chat, "aviso-agenda": faixa, "botao-avisos": avisos, "campo-mensagem": campo, "ligacao-chamado": chamado, orbe };
+    const cena = { hud, lateral, conversa, chamado, orbe, guardado, chat, campo, faixa, recadoDaFaixa, ligado, pedidos: [], teclas: {}, dialogo: null };
     globalThis.document = {
         createElement: (tipo) => new Elemento(tipo),
         getElementById: (id) => partes[id],
         querySelector: (seletor) => (seletor === ".hud" ? hud : cena.dialogo),
+        documentElement: { dataset: { estado: "ocioso" } },
+        activeElement: null,
+    };
+    globalThis.lerGuardado = () => cena.guardado;
+    globalThis.guardar = (area, chave, valor) => (cena.guardado = valor);
+    const largura = { matches: estreita, addEventListener: (_, funcao) => (cena.mudou = funcao) };
+    globalThis.matchMedia = () => largura;
+    cena.estreitar = (sim) => {
+        largura.matches = sim;
+        cena.mudou();
+    };
+    globalThis.ResizeObserver = class {
+        constructor(funcao) {
+            cena.mudarTamanho = funcao;
+        }
+        observe() {}
     };
     globalThis.window = { addEventListener: (tipo, funcao) => (cena.teclas[tipo] = funcao) };
     const observados = new Map();
@@ -76,8 +98,8 @@ function montar(t, { ligado = true } = {}) {
         observados.get(chat)([{ addedNodes: [bolha] }]);
     };
     cena.mudarFaixa = () => observados.get(faixa)();
-    cena.apertar = (key, tipo = "keydown") => {
-        const evento = { key, parou: false, preventDefault() {}, stopImmediatePropagation: () => (evento.parou = true) };
+    cena.apertar = (key, tipo = "keydown", extras = {}) => {
+        const evento = { key, type: tipo, ...extras, parou: false, preventDefault() {}, stopImmediatePropagation: () => (evento.parou = true) };
         cena.teclas[tipo](evento);
         return evento.parou;
     };
@@ -93,8 +115,8 @@ test("nada do escritorio carrega antes do clique", (t) => {
     assert.equal(tela.rotulo.textContent, "Escritório");
 });
 
-test("abre por cima da conversa, na moldura fechada, e volta sem recarregar", async (t) => {
-    const { tela, hud, conversa, campo, pedidos } = montar(t);
+test("recolhida: abre por cima da conversa, na moldura fechada, e volta sem recarregar", async (t) => {
+    const { tela, hud, conversa, campo, pedidos } = montar(t, { guardado: "nao" });
     await tela.abrir();
     const { moldura } = tela;
     assert.deepEqual(pedidos, [["http://127.0.0.1:8050/telas.js", "no-cors", "omit"]]);
@@ -155,13 +177,15 @@ test("Esc volta, e sem o escritorio aberto nao e com ele", async (t) => {
     cena.dialogo = null;
     assert.equal(cena.apertar("Escape"), true);
     assert.equal(cena.tela.aberto, false);
+    cena.apertar("Escape", "keyup");
     await cena.tela.abrir();
+    // So o keyup: o Esc comecou dentro do escritorio.
     assert.equal(cena.apertar("Escape", "keyup"), true);
     assert.equal(cena.tela.aberto, false);
 });
 
-test("avisa do que chega na conversa so enquanto ele olha o escritorio", async (t) => {
-    const cena = montar(t);
+test("recolhida, avisa do que chega na conversa so enquanto ele olha o escritorio", async (t) => {
+    const cena = montar(t, { guardado: "nao" });
     const { tela, chat } = cena;
     const recado = () => (tela.recado.hidden ? null : tela.recado.textContent);
     cena.chegar("mensagem-kora", { ".mensagem-texto": {} });
@@ -196,4 +220,104 @@ test("escondido por muito tempo, sai da memoria; voltando antes, fica", async (t
     tela.fechar();
     t.mock.timers.tick(EscritorioNaTela.GUARDADO_MS);
     assert.equal(tela.moldura, null);
+});
+
+test("a conversa abre ao lado da sala, viva e sem aviso no alto", async (t) => {
+    const cena = montar(t);
+    const { tela, hud, conversa, lateral, campo, chat } = cena;
+    await tela.abrir();
+    assert.ok(hud.classList.contains("ao-lado"));
+    assert.equal(conversa.inert, false);
+    assert.equal(lateral.inert, true);
+    assert.equal(campo.focado, 1);
+    chat.achados = { ".pedido button:enabled": {} };
+    cena.chegar("mensagem-kora", { ".mensagem-texto": {} });
+    assert.equal(tela.recado.hidden, true);
+    tela.fechar();
+    assert.equal(hud.classList.contains("ao-lado"), false);
+    assert.equal(lateral.inert, false);
+    assert.equal(tela.botaoLado.hidden, true);
+});
+
+test("recolhe e abre pelo botao ou por Ctrl+B, e guarda a escolha", async (t) => {
+    const cena = montar(t);
+    const { tela, conversa, chat } = cena;
+    assert.equal(cena.apertar("b", "keydown", { ctrlKey: true }), false);
+    assert.equal(cena.guardado, null);
+    await tela.abrir();
+    chat.achados = { ".pedido button:enabled": {} };
+    tela.botaoLado.ouvintes.click();
+    assert.equal(cena.guardado, "nao");
+    assert.equal(conversa.inert, true);
+    assert.equal(tela.botaoLado.atributos["aria-pressed"], "false");
+    assert.equal(tela.botaoLado.focado, 1);
+    // O pedido que ja esperava nao some junto com a coluna.
+    assert.equal(tela.recado.textContent, "Espera o seu sim ou não");
+    cena.apertar("b", "keydown", { ctrlKey: true });
+    assert.equal(cena.guardado, null);
+    assert.equal(conversa.inert, false);
+    assert.equal(tela.recado.hidden, true);
+});
+
+test("janela estreita: um de cada vez, sem mexer na escolha guardada", async (t) => {
+    const cena = montar(t, { estreita: true });
+    const { tela, conversa } = cena;
+    await tela.abrir();
+    assert.equal(conversa.inert, true);
+    assert.equal(tela.botaoLado.hidden, true);
+    assert.equal(tela.rotulo.textContent, "Voltar à conversa");
+    cena.apertar("b", "keydown", { ctrlKey: true });
+    cena.estreitar(false);
+    assert.equal(conversa.inert, false);
+    assert.equal(cena.guardado, null);
+    // Encolheu enquanto ele escrevia: fica com a conversa.
+    document.activeElement = cena.campo;
+    cena.estreitar(true);
+    assert.equal(tela.aberto, false);
+});
+
+test("o Esc que fecha outra coisa na conversa nao fecha o escritorio", async (t) => {
+    const cena = montar(t);
+    const { tela, chamado } = cena;
+    await tela.abrir();
+    cena.dialogo = {};
+    cena.apertar("Escape");
+    cena.dialogo = null;
+    cena.apertar("Escape", "keyup");
+    assert.equal(tela.aberto, true);
+
+    chamado.getAttribute = () => "true";
+    chamado.click = () => (chamado.getAttribute = () => "false");
+    assert.equal(cena.apertar("Escape"), true);
+    cena.apertar("Escape", "keyup");
+    assert.equal(tela.aberto, true);
+    // Desfazendo um acento ou uma sugestao do teclado.
+    cena.apertar("Escape", "keydown", { isComposing: true });
+    assert.equal(tela.aberto, true);
+    cena.apertar("Escape");
+    assert.equal(tela.aberto, false);
+});
+
+test("parar a voz so vale enquanto ela fala: senao abriria o microfone", async (t) => {
+    const { tela, orbe } = montar(t);
+    let toques = 0;
+    orbe.click = () => (toques += 1);
+    tela.parar.ouvintes.click();
+    assert.equal(toques, 0);
+    document.documentElement.dataset.estado = "falando";
+    tela.parar.ouvintes.click();
+    assert.equal(toques, 1);
+});
+
+test("a lista muda de tamanho e so quem estava no fim continua no fim", (t) => {
+    const { chat, mudarTamanho } = montar(t);
+    Object.assign(chat, { scrollHeight: 1000, clientHeight: 300, scrollTop: 100 });
+    chat.ouvintes.scroll();
+    mudarTamanho();
+    assert.equal(chat.scrollTop, 100);
+    chat.scrollTop = 690;
+    chat.ouvintes.scroll();
+    chat.scrollHeight = 1200;
+    mudarTamanho();
+    assert.equal(chat.scrollTop, 1200);
 });

@@ -6,6 +6,9 @@ class EscritorioNaTela {
     static PRAZO_MS = 5000;
     // Escondido, ele ja nao desenha. Depois disto, sai tambem da memoria.
     static GUARDADO_MS = 5 * 60 * 1000;
+    static CHAVE_AO_LADO = "kora_conversa_ao_lado";
+    // A mesma largura em que a tela da KORA vira uma coluna so: abaixo dela, um de cada vez.
+    static ESTREITA = "(max-width: 959px)";
 
     constructor() {
         this.aberto = false;
@@ -13,7 +16,9 @@ class EscritorioNaTela {
         this.hud = document.querySelector(".hud");
         const topo = this.hud.querySelector(".topo");
         this.resto = [...this.hud.children].filter((parte) => parte !== topo);
+        this.lateral = this.hud.querySelector(".lateral");
         this.chat = document.getElementById("chat");
+        this.campo = document.getElementById("campo-mensagem");
         this.faixa = document.getElementById("aviso-agenda");
 
         this.botao = this._criar("button", "botao-escritorio");
@@ -27,7 +32,14 @@ class EscritorioNaTela {
         this.recado = this._criar("button", "escritorio-recado");
         this.recado.title = "Voltar à conversa";
         anuncio.append(this.recado);
-        document.getElementById("botao-avisos").before(anuncio, this.botao);
+        this.botaoLado = this._criar("button", "botao-escritorio botao-ao-lado");
+        this.botaoLado.innerHTML =
+            '<svg class="icone" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 5h17v14h-17zM14.5 5v14M17 9h1M17 12h1" /></svg><span>Conversa ao lado</span>';
+        document.getElementById("botao-avisos").before(anuncio, this.botaoLado, this.botao);
+
+        // Sem o rosto para tocar, e este que cala a voz.
+        this.parar = this._criar("button", "botao-parar", "Parar a voz");
+        document.getElementById("ligacao-chamado").before(this.parar);
 
         this.lugar = this._criar("section", "escritorio");
         this.lugar.setAttribute("aria-label", "Escritório 3D");
@@ -37,6 +49,15 @@ class EscritorioNaTela {
         this.lugar.append(this.situacao, this.denovo);
         this.hud.append(this.lugar);
 
+        this.quer = lerGuardado("localStorage", EscritorioNaTela.CHAVE_AO_LADO) !== "nao";
+        this.estreita = matchMedia(EscritorioNaTela.ESTREITA);
+        this.estreita.addEventListener("change", () => this._mudouLargura());
+
+        this.botaoLado.addEventListener("click", () => this.alternarLado());
+        this.parar.addEventListener("click", () => {
+            // Se a fala acabou agora, o toque no rosto abriria o microfone.
+            if (document.documentElement.dataset.estado === "falando") document.getElementById("orbe").click();
+        });
         this.botao.addEventListener("click", () => (this.aberto ? this.fechar() : this.abrir()));
         this.recado.addEventListener("click", () => this.fechar());
         this.denovo.addEventListener("click", () => this.conferir());
@@ -47,23 +68,51 @@ class EscritorioNaTela {
         new MutationObserver(() => this.faixa.hidden || this._avisar(this.faixa.querySelector("p").textContent)).observe(
             this.faixa, { attributes: true, attributeFilter: ["hidden"] }
         );
+        // A lista muda de tamanho com a coluna: quem estava na ultima mensagem continua nela.
+        let noFim = true;
+        this.chat.addEventListener("scroll", () => {
+            noFim = this.chat.scrollHeight - this.chat.scrollTop - this.chat.clientHeight < 40;
+        });
+        new ResizeObserver(() => noFim && (this.chat.scrollTop = this.chat.scrollHeight)).observe(this.chat);
         this._desenhar();
+    }
+
+    // A conversa ao lado da sala e a mesma de sempre: so muda de lugar na tela (ver escritorio.css).
+    get aoLado() {
+        return this.aberto && this.quer && !this.estreita.matches;
+    }
+
+    alternarLado() {
+        this.quer = !this.quer;
+        guardar("localStorage", EscritorioNaTela.CHAVE_AO_LADO, this.quer ? null : "nao");
+        this._desenhar();
+        this._lembrarDoPedido();
+        (this.quer ? this.campo : this.botaoLado).focus();
+    }
+
+    _mudouLargura() {
+        // Quem estava escrevendo continua escrevendo, na conversa cheia.
+        if (this.aberto && this.quer && this.estreita.matches && document.activeElement === this.campo) this.fechar();
+        this._desenhar();
+        this._lembrarDoPedido();
     }
 
     abrir() {
         this.aberto = true;
         clearTimeout(this.descarte);
         this._desenhar();
+        this._lembrarDoPedido();
+        if (this.aoLado) this.campo.focus();
         return this.conferir();
     }
 
-    // A conversa continua viva por baixo: so fica coberta.
+    // A conversa continua viva o tempo todo: ao lado da sala ou, recolhida, por baixo dela.
     fechar() {
         this.aberto = false;
         this._avisar("");
         this._desenhar();
         this.descarte = setTimeout(() => this._tirarMoldura(), EscritorioNaTela.GUARDADO_MS);
-        document.getElementById("campo-mensagem").focus();
+        this.campo.focus();
     }
 
     async conferir() {
@@ -101,32 +150,59 @@ class EscritorioNaTela {
     }
 
     _tecla(evento) {
-        if (!this.aberto || evento.key !== "Escape" || document.querySelector("dialog[open]")) return;
+        // O keyup de um Esc que ja fez outra coisa aqui (fechar uma janela, por exemplo) nao conta.
+        const resolvido = evento.type === "keyup" && this.escAqui;
+        if (evento.key === "Escape") this.escAqui = evento.type === "keydown";
+        if (!this.aberto || evento.isComposing) return;
+        if (evento.key !== "Escape") {
+            const atalho = evento.ctrlKey && !evento.shiftKey && !evento.altKey && evento.key.toLowerCase() === "b";
+            if (!atalho || evento.type !== "keydown" || evento.repeat || this.estreita.matches) return;
+            evento.preventDefault();
+            this.alternarLado();
+            return;
+        }
+        if (resolvido || document.querySelector("dialog[open]")) return;
         evento.preventDefault();
         evento.stopImmediatePropagation();
-        this.fechar();
+        const chamado = document.getElementById("ligacao-chamado");
+        if (this.aoLado && chamado.getAttribute("aria-expanded") === "true") {
+            chamado.click();
+            chamado.focus();
+        } else this.fechar();
     }
 
     _novidade(mudancas) {
         const novas = mudancas.flatMap(({ addedNodes }) => [...addedNodes]).filter((no) => !no.classList.contains("mensagem-usuario"));
         if (!novas.length) return;
-        if (this.chat.querySelector(".pedido button:enabled")) this._avisar("Espera o seu sim ou não");
-        else this._avisar(novas.some((no) => no.querySelector(".mensagem-texto")) ? "A KORA respondeu" : "Há novidade na conversa");
+        if (!this._lembrarDoPedido()) this._avisar(novas.some((no) => no.querySelector(".mensagem-texto")) ? "A KORA respondeu" : "Há novidade na conversa");
+    }
+
+    _lembrarDoPedido() {
+        const espera = this.chat.querySelector(".pedido button:enabled") !== null;
+        if (espera) this._avisar("Espera o seu sim ou não");
+        return espera;
     }
 
     _avisar(texto) {
-        this.recado.textContent = this.aberto ? texto : "";
+        this.recado.textContent = this.aberto && !this.aoLado ? texto : "";
         this.recado.hidden = !this.recado.textContent;
     }
 
     _desenhar() {
+        const aoLado = this.aoLado;
         this.hud.classList.toggle("no-escritorio", this.aberto);
+        this.hud.classList.toggle("ao-lado", aoLado);
         this.lugar.hidden = !this.aberto;
+        if (aoLado) this.recado.textContent = "";
         this.recado.hidden = !this.recado.textContent;
-        this.resto.forEach((parte) => (parte.inert = this.aberto));
-        this.rotulo.textContent = this.aberto ? "Voltar à conversa" : "Escritório";
-        this.botao.title = this.aberto ? "Voltar à conversa (Esc)" : "Ver o escritório 3D";
+        this.resto.forEach((parte) => (parte.inert = this.aberto && !(aoLado && parte !== this.lateral)));
+        this.rotulo.textContent = aoLado ? "Fechar escritório" : this.aberto ? "Voltar à conversa" : "Escritório";
+        this.botao.title = this.aberto ? `${this.rotulo.textContent} (Esc)` : "Ver o escritório 3D";
         this.botao.setAttribute("aria-label", this.rotulo.textContent);
+        this.botaoLado.hidden = !this.aberto || this.estreita.matches;
+        this.botaoLado.title = `${this.quer ? "Recolher" : "Abrir"} a conversa ao lado (Ctrl+B)`;
+        this.botaoLado.setAttribute("aria-label", "Conversa ao lado");
+        this.botaoLado.setAttribute("aria-pressed", String(this.quer));
     }
 
     _criar(tipo, classe = "", texto = "") {

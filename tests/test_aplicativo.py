@@ -3,6 +3,7 @@
 import asyncio
 import http.client
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -139,6 +140,20 @@ def test_so_o_aplicativo_poe_o_escritorio_na_tela():
     assert f'ENDERECO = "{servidor.ESCRITORIO}"' in cliente.get("/aplicativo/escritorio.js").text
     assert "content-security-policy" not in cliente.get("/js/app.js").headers
     assert cliente.get("/aplicativo/servidor.py").status_code == 404
+
+
+def test_a_conversa_ao_lado_usa_as_pecas_da_tela():
+    # E a mesma conversa, movida por CSS: se uma peca mudar de nome em frontend/, a coluna quebra calada.
+    pagina = (servidor.main.DIRETORIO_FRONTEND / "index.html").read_text(encoding="utf-8")
+    roteiro = (servidor.TELA / "escritorio.js").read_text(encoding="utf-8")
+    ids = set(re.findall(r'getElementById\("([^"]+)"\)', roteiro))
+    assert {"chat", "campo-mensagem", "ligacao-chamado", "orbe"} <= ids
+    assert [nome for nome in ids if f'id="{nome}"' not in pagina] == []
+    for classe in ("lateral", "centro", "relogio", "palco", "estado", "legenda", "painel painel-conversa", "pe", "sugestoes"):
+        assert f'class="{classe}"' in pagina
+    # Nenhuma mensagem do escritorio e ouvida, e nada da conversa vai para ele.
+    assert "postMessage" not in roteiro
+    assert '"message"' not in roteiro
 
 
 def test_uma_copia_por_vez():

@@ -17,3 +17,71 @@
     .hud:not(.no-escritorio) .botao-escritorio span, .no-escritorio .botao-escritorio .icone { display: none; }
     .no-escritorio .topo { gap: 8px; }
 }
+
+/* A conversa ao lado da sala: a mesma de sempre, em uma coluna, sem o rosto. So acima de 959px (ver ESTREITA, no .js) */
+.no-escritorio .botao-ao-lado { border-color: var(--linha); }
+.no-escritorio .botao-ao-lado[aria-pressed="true"] { background: var(--linha); }
+.botao-ao-lado[aria-pressed="false"] { color: var(--apagado); }
+.botao-ao-lado .icone { stroke-width: 1.5; }
+.botao-parar { display: none; }
+/* Com menos de 640px, o escritorio corta as laterais da sala: a coluna cede antes disso. */
+.hud.ao-lado { gap: 0 14px; grid-template: "topo topo" auto "sala conversa" minmax(0, 1fr) "sala aviso" auto "sala legenda" auto "sala pe" auto / minmax(0, 1fr) min(clamp(320px, 28vw, 400px), 100vw - 684px); }
+.ao-lado .topo { margin-bottom: 14px; }
+.ao-lado .escritorio { grid-area: sala; }
+.ao-lado :is(.lateral, .relogio, .palco, .sugestoes) { display: none; }
+/* Uma moldura so para as tres partes da coluna */
+.ao-lado::before { content: ""; grid-area: 2 / 2 / -1 / -1; border: 1px solid var(--linha); border-radius: var(--raio); background: var(--painel); }
+.ao-lado .painel-conversa { padding: 14px 4px 0 16px; border-color: transparent; background: none; }
+.ao-lado .painel-conversa::after { display: none; }
+.ao-lado .pedido dd { max-height: 17rem; padding-bottom: 1px; }
+.ao-lado .painel-conversa > header { margin-bottom: 0; }
+.ao-lado #chat { padding: 12px 12px 12px 0; mask-image: linear-gradient(transparent, #000 12px, #000 calc(100% - 12px), transparent); }
+
+/* O estado em texto discreto, na linha do titulo: o rosto ja esta na TV da sala */
+.ao-lado .centro { display: contents; }
+.ao-lado .aviso-agenda { grid-area: aviso; max-width: none; margin: 4px 16px 10px; }
+.ao-lado .aviso-agenda p { flex: 1; }
+.ao-lado .estado { grid-area: conversa; place-self: start end; max-width: calc(100% - 92px); padding: 15px 16px 0 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 400; font-stretch: 100%; letter-spacing: 0; }
+.ao-lado .estado::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 8px; border-radius: 50%; background: var(--cor); vertical-align: 1px; }
+[data-estado="ocioso"] .ao-lado .estado { color: var(--apagado); }
+[data-estado="ocioso"] .ao-lado .estado::before { opacity: .55; }
+:root:not([data-estado="ocioso"]) .ao-lado .estado::before { animation: piscar 1.6s ease-in-out infinite; }
+/* Um pedido esperando, mesmo que os botoes estejam mais abaixo na lista */
+[data-estado="ocioso"] .ao-lado:has(.pedido button:enabled) .estado { color: var(--aviso); }
+[data-estado="ocioso"] .ao-lado:has(.pedido button:enabled) .estado::before { opacity: 1; background: var(--aviso); }
+[data-estado="ocioso"] .ao-lado:has(.pedido button:enabled) .estado span { display: none; }
+.ao-lado:has(.pedido button:enabled) .estado::after { content: "Espera o seu sim ou não"; }
+:root:not([data-estado="ocioso"]) .ao-lado .estado::after { content: none; }
+/* So quando explica a falta de conexao: o resto fala do rosto ou repete o estado. */
+.ao-lado .legenda { grid-area: legenda; max-width: none; min-height: 0; padding: 4px 16px 10px; font-size: 14px; font-weight: 400; text-align: left; text-wrap: wrap; color: var(--apagado); }
+.ao-lado:not(:has(.conexao.conectando)) .legenda { display: none; }
+/* Conversando por voz, a faixa de baixo ja diz o estado. */
+[data-conversa] .ao-lado .estado { display: none; }
+
+/* O campo em cima e os botoes embaixo: em uma linha so nao caberia o que ele escreve */
+.ao-lado .pe { max-width: none; min-width: 0; padding: 0 16px 16px; }
+.ao-lado .formulario { flex-wrap: wrap; gap: 0 2px; background: var(--fundo); }
+.ao-lado #campo-mensagem { order: -1; flex: 1 0 100%; padding: 0 10px; }
+.ao-lado .formulario .botao { width: 42px; height: 42px; }
+.ao-lado .formulario [type="submit"] { margin-left: auto; }
+.ao-lado .ligacao { flex-wrap: wrap; justify-content: space-between; gap: 8px; }
+.ao-lado .ligacao-chamado { max-width: calc(100% - 139px); gap: 6px; padding: 0 4px; }
+.ao-lado #ligacao-chamado-texto { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ao-lado .ligacao-texto { order: -1; flex: 1 0 100%; }
+.ao-lado .ligacao-texto:not(:has(strong:not(:empty))) { display: none; }
+[data-estado="falando"] .ao-lado .botao-parar { display: block; min-height: 44px; padding: 0 14px; border: 1px solid var(--linha); border-radius: var(--raio); font-size: 14px; }
+.ao-lado .botao-parar:hover { border-color: var(--cor); }
+[data-estado="falando"] .ao-lado .ligacao-chamado { display: none; }
+
+/* Com o escritorio aberto o topo tem mais botoes */
+@media (max-width: 1240px) {
+    .no-escritorio .topo { gap: 10px; }
+    .no-escritorio :is(.botao-avisos, .botao-voz) { width: 44px; padding: 0; justify-content: center; }
+    .no-escritorio :is(.botao-avisos, .botao-voz) span { display: none !important; }
+}
+@media (min-width: 960px) and (max-width: 1100px) {
+    .no-escritorio { padding: 18px 14px 14px; }
+}
+@media (prefers-reduced-motion: reduce) {
+    :root .ao-lado .estado::before { animation: none !important; }
+}
