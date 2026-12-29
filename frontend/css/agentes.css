@@ -26,6 +26,6 @@
 .agente-diff .diff-arquivo { color: var(--apagado); }
 .agente-diff .diff-lugar { color: var(--realce); }
 .agente-diff .diff-mais { color: #b9e3b4; background: #14251599; }
-.agente-diff .diff-menos { color: #ffb3aa; background: #3a141499; }
+.agente-diff .diff-menos { color: var(--perigo); background: #45101d99; }
 .agente-copia { margin-top: 10px; font-size: 14px; color: var(--apagado); overflow-wrap: anywhere; }
 .agente-copia code { font: 13px/1.5 Consolas, ui-monospace, monospace; user-select: all; }

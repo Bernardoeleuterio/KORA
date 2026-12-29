@@ -95,6 +95,7 @@ def test_frontend_index_e_arquivos_estaticos_servidos():
     visualizador = cliente.get("/js/visualizer.js")
     assert visualizador.status_code == 200
     assert "OrbeVisualizer" in visualizador.text
+    assert "GloboKora" in cliente.get("/js/globo.js").text
 
     estilos = cliente.get("/css/styles.css")
     assert estilos.status_code == 200
