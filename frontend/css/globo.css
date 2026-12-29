@@ -1,0 +1,13 @@
+/* O globo de neurônios no centro (ver js/globo.js). A tela dele é maior que o #orbe, para a luz não ser
+   cortada, e não recebe toque: quem recebe é o #orbe. */
+.palco { position: relative; }
+.globo { position: absolute; top: 50%; left: 50%; translate: -50% -50%; pointer-events: none; }
+.globo-fotos img { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; transition: opacity .7s ease; }
+/* O #orbe fica por cima só para o toque: a tela dele continua vazia. */
+.globo ~ #orbe { position: relative; }
+/* A luz passa por trás do que se lê. */
+.lateral, .relogio, .estado, .legenda { position: relative; z-index: 1; }
+.relogio, .estado, .legenda { text-shadow: 0 0 18px #000; }
+
+.nome-comodo { position: absolute; left: 0; top: 0; z-index: 2; pointer-events: none; padding: 5px 13px; border: 1px solid var(--cor); border-radius: 9px; background: color-mix(in oklab, var(--cor) 16%, #060606 84%); color: #fff; font-size: 17px; font-weight: 500; white-space: nowrap; opacity: 0; transition: opacity .16s; }
+.nome-comodo.visivel { opacity: 1; }

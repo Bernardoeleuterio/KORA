@@ -25,7 +25,7 @@
 
 [data-conversa] .ligacao-botao {
     background: var(--cor);
-    color: #140606;
+    color: var(--sobre-cor);
     font-weight: 600;
 }
 
