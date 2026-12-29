@@ -1,11 +1,8 @@
-// Os paineis em volta da conversa: relogio, agenda de hoje, mapa das notas e
+// Os paineis em volta da conversa: relogio, agenda de hoje, comodos do palacio e
 // notas recentes. Os dados vem de GET /painel e podem ter texto de outras
 // pessoas (o titulo de um convite), entao so textContent.
 
 class Painel {
-    static CENTRO = { x: 138, y: 150 };
-    static MAX_PONTOS = 40;
-
     constructor(orbe, token) {
         this.orbe = orbe;
         this.token = token;
@@ -43,17 +40,17 @@ class Painel {
         if (this.atualizadoEm && Date.now() - this.atualizadoEm > 5 * 60 * 1000) this.atualizar();
     }
 
-    // Acende no mapa as pastas das notas usadas na resposta.
+    // Acende na lista os comodos das notas usadas na resposta.
     mostrarUso(acoes = []) {
-        const notas = acoes.map((acao) => this._notaDoLink(acao.link)).filter(Boolean);
+        const notas = acoes.map((acao) => this._notaDoLink(acao.link)).filter((nota) => nota && !MalhaDoGlobo.ehPessoal(nota.split("/")[0]));
         const usadas = new Set(notas.map((nota) => nota.split("/")[0]));
         let acendeu = false;
-        this.pastas.forEach((grupo, nome) => {
-            grupo.classList.toggle("acesa", usadas.has(nome));
+        this.pastas.forEach((linha, nome) => {
+            linha.classList.toggle("acesa", usadas.has(nome));
             acendeu ||= usadas.has(nome);
         });
         this.partes["painel-palacio"].classList.toggle("em-uso", acendeu);
-        let texto = "Cada ponto é uma nota sua";
+        let texto = this.semUso || "";
         if (acendeu) texto = notas.length === 1 ? `Usou ${notas[0]}` : `Usou ${notas.length} notas`;
         this.partes["palacio-uso"].textContent = texto;
     }
@@ -157,42 +154,28 @@ class Painel {
         return data.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" });
     }
 
-    _mostrarPastas(pastas) {
-        const mapa = this.partes.palacio;
-        const { x: cx, y: cy } = Painel.CENTRO;
-        const acesas = new Set([...this.pastas].filter(([, g]) => g.classList.contains("acesa")).map(([nome]) => nome));
-        mapa.replaceChildren();
+    // Os comodos do palacio, do maior para o menor. O mesmo total vira ponto no globo (ver globo-malha.js).
+    _mostrarPastas(recebidas) {
+        const pastas = MalhaDoGlobo.semPessoal(recebidas).sort((a, b) => b.total - a.total);
+        const acesas = new Set([...this.pastas].filter(([, linha]) => linha.classList.contains("acesa")).map(([nome]) => nome));
+        this.partes.palacio.replaceChildren();
         this.pastas.clear();
-        const muitas = pastas.length > 6;
-        pastas.forEach(({ nome, total }, i) => {
-            const angulo = (i / pastas.length) * Math.PI * 2 - Math.PI / 2;
-            const x = cx + Math.cos(angulo) * 100;
-            const y = cy + Math.sin(angulo) * 104;
-            const grupo = this._svg("g", { class: acesas.has(nome) ? "acesa" : "" }, mapa);
-            this._svg("line", { x1: cx, y1: cy, x2: x, y2: y }, grupo);
-            const pontos = Math.min(total, Painel.MAX_PONTOS);
-            const abertura = muitas ? 2.3 : 3.6;
-            let raio = 10;
-            for (let n = 0; n < pontos; n++) {
-                raio = (muitas ? 8 : 10) + Math.sqrt(n) * abertura;
-                const a = n * 2.4;
-                this._svg("circle", { class: "nota", cx: x + Math.cos(a) * raio, cy: y + Math.sin(a) * raio, r: 1.3 }, grupo);
-            }
-            this._svg("circle", { class: "pasta", cx: x, cy: y, r: muitas ? 4.5 : 5.5 }, grupo);
-            const acima = Math.sin(angulo) < -0.1;
-            this._svg("text", { x, y: y + (acima ? -raio - 6 : raio + 16) }, grupo).textContent = nome;
-            this.pastas.set(nome, grupo);
+        pastas.forEach(({ nome, total }) => {
+            const linha = document.createElement("li");
+            linha.classList.toggle("acesa", acesas.has(nome));
+            this._partes(linha, [["span", nome], ["span", String(total)]])[0].title = nome;
+            this.partes.palacio.appendChild(linha);
+            this.pastas.set(nome, linha);
         });
-        if (pastas.length) this._svg("circle", { class: "nucleo", cx, cy, r: 4 }, mapa);
         const soma = pastas.reduce((parcial, { total }) => parcial + total, 0);
-        this.partes["palacio-total"].textContent = soma ? `${soma} notas` : "";
-        if (!acesas.size) this.partes["palacio-uso"].textContent = soma ? "Cada ponto é uma nota sua" : "Não encontrei suas notas.";
-    }
-
-    _svg(tag, atributos, pai) {
-        const elemento = document.createElementNS("http://www.w3.org/2000/svg", tag);
-        Object.entries(atributos).forEach(([nome, valor]) => elemento.setAttribute(nome, valor));
-        return pai.appendChild(elemento);
+        this.partes["palacio-total"].textContent = soma ? `${soma} ${soma === 1 ? "nota" : "notas"}` : "";
+        this.semUso = !soma
+            ? "Não encontrei suas notas."
+            : soma > MalhaDoGlobo.MAX_NOTAS
+              ? "O globo mostra a proporção de cada um"
+              : "Cada ponto com aro é uma nota";
+        if (!acesas.size) this.partes["palacio-uso"].textContent = this.semUso;
+        this.orbe.setPastas?.(pastas);
     }
 
     _partes(pai, partes) {
@@ -210,3 +193,5 @@ class Painel {
         lista.appendChild(linha);
     }
 }
+
+if (typeof module !== "undefined") module.exports = Painel;

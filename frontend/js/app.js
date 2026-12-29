@@ -35,14 +35,19 @@ function guardar(area, chave, valor) {
     }
 }
 
-// Quem aparece no centro: "holograma" ou "robo". Abrir a pagina com ?figura=robo troca e fica guardado.
+// Quem aparece no centro: "globo", "holograma" ou "robo". Abrir a pagina com ?figura=holograma troca e fica
+// guardado; ?figura=globo volta. Para voltar para todos, troque o "globo" do fim de figuraEscolhida.
 function figuraEscolhida() {
     const pedida = new URLSearchParams(window.location.search).get("figura");
-    if (["holograma", "robo"].includes(pedida)) guardar("localStorage", "kora_figura", pedida);
-    return lerGuardado("localStorage", "kora_figura") || "holograma";
+    if (["globo", "holograma", "robo"].includes(pedida)) guardar("localStorage", "kora_centro", pedida);
+    return lerGuardado("localStorage", "kora_centro") || "globo";
 }
 
-const orbe = new OrbeVisualizer(canvasOrbe, { figura: figuraEscolhida() });
+function montarCentro(figura) {
+    return figura === "globo" ? new GloboKora(canvasOrbe) : new OrbeVisualizer(canvasOrbe, { figura });
+}
+
+const orbe = montarCentro(figuraEscolhida());
 
 // Token de acesso, guardado no navegador: a senha ou a sessao de um aparelho cadastrado (ver
 // entrada.js). Sem nenhum, a tela tenta entrar assim mesmo, e o servidor diz se precisa.
@@ -148,6 +153,10 @@ const SILENCIO =
     "data:audio/wav;base64,UklGRnQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YVAAAACA" +
     "gICA".repeat(26) + "gA==";
 
+// O globo segue o volume da voz dela. O do microfone o reconhecimento de voz nao informa: ali ele e simulado.
+const volumeDaVoz = new VolumeDaVoz(audio);
+orbe.medir = (estado) => (estado === "falando" ? volumeDaVoz.nivel() : null);
+
 function liberarAudio() {
     audio.src = SILENCIO;
     audio.play().catch(() => {});
@@ -228,6 +237,7 @@ function tocarProximaFrase() {
     const bytes = Uint8Array.from(atob(frase.audio), (letra) => letra.charCodeAt(0));
     URL.revokeObjectURL(audio.src);
     audio.src = URL.createObjectURL(new Blob([bytes], { type: "audio/mpeg" }));
+    volumeDaVoz.preparar(bytes);
     fala.comecou = true;
     fala.frase = frase.texto;
     audio.play().catch((erro) => {

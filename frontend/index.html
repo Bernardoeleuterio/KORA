@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
     <title>KORA</title>
-    <meta name="theme-color" content="#100808" />
+    <meta name="theme-color" content="#050302" />
     <meta name="color-scheme" content="dark" />
 
     <!-- PWA: permite adicionar o KORA a tela inicial do celular (Etapa 15) -->
@@ -19,6 +19,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Saira:wdth,wght@75..125,200..700&display=swap" />
     <link rel="stylesheet" href="css/styles.css" />
+    <link rel="stylesheet" href="css/globo.css" />
     <link rel="stylesheet" href="css/foto.css" />
     <link rel="stylesheet" href="css/opcoes.css" />
     <link rel="stylesheet" href="css/bom-dia.css" />
@@ -59,7 +60,7 @@
             </section>
             <section class="painel painel-palacio" id="painel-palacio">
                 <header><h2>Palácio de memória</h2><span id="palacio-total"></span></header>
-                <svg id="palacio" viewBox="6 0 264 300" role="img" aria-label="Pastas das suas notas"></svg>
+                <ul class="comodos" id="palacio" aria-label="Cômodos do palácio e quantas notas cada um tem"></ul>
                 <p class="palacio-uso" id="palacio-uso"></p>
             </section>
             <section class="painel painel-notas">
@@ -160,6 +161,9 @@
     </div>
     <script src="js/figura.js"></script>
     <script src="js/visualizer.js"></script>
+    <script src="js/globo-malha.js"></script>
+    <script src="js/globo.js"></script>
+    <script src="js/volume.js"></script>
     <script src="js/painel.js"></script>
     <script src="js/vendor/marked.umd.js"></script>
     <script src="js/vendor/purify.min.js"></script>

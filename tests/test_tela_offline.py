@@ -40,6 +40,17 @@ def test_versao_muda_quando_qualquer_arquivo_da_tela_muda(tmp_path):
     assert montar(tmp_path) != antes
 
 
+def test_o_globo_funciona_sem_internet_e_sem_placa_de_video():
+    # Sem WebGL, o globo vira uma foto por estado: elas precisam estar na copia guardada no aparelho.
+    arquivos = _arquivos(TestClient(main.app).get("/sw.js").text)
+    roteiro = (main.DIRETORIO_FRONTEND / "js" / "globo.js").read_text(encoding="utf-8")
+    estados = re.findall(r'"(\w+)"', re.search(r"static ESTADOS = \[(.*?)\]", roteiro).group(1))
+    assert estados == ["ocioso", "ouvindo", "pensando", "falando"]
+    assert {f"/globo/{estado}.webp" for estado in estados} <= set(arquivos)
+    # Tudo o que ele usa sai da propria KORA.
+    assert "http" not in roteiro
+
+
 def test_navegador_sempre_confere_se_o_arquivo_mudou():
     cliente = TestClient(main.app)
     for endereco in ("/", "/js/app.js", "/css/styles.css"):
