@@ -20,7 +20,9 @@ def test_service_worker_guarda_todos_os_arquivos_da_tela_e_nada_mais():
     arquivos = _arquivos(resposta.text)
     pagina = cliente.get("/").text
     usados = re.findall(r'(?:src|href)="((?:js|css|icons)/[^"]+|manifest\.json)"', pagina)
-    assert {"/", *(f"/{arquivo}" for arquivo in usados)} <= set(arquivos)
+    usados += [icone["src"] for icone in cliente.get("/manifest.json").json()["icons"]]
+    # O service worker compara sem o ?v= (ver tests/js/tela-offline.test.js).
+    assert {"/", *(f"/{arquivo.split('?')[0]}" for arquivo in usados)} <= set(arquivos)
     # Um arquivo que faltasse impediria a instalacao inteira.
     assert all(cliente.get(arquivo).status_code == 200 for arquivo in arquivos)
     assert not {"/sw.js", "/index.html", "/ws", "/painel", "/chat", "/health"} & set(arquivos)
@@ -38,6 +40,18 @@ def test_versao_muda_quando_qualquer_arquivo_da_tela_muda(tmp_path):
     assert _arquivos(antes) == ["/", "/js/app.js"]
     (tmp_path / "js" / "app.js").write_text("2", encoding="utf-8")
     assert montar(tmp_path) != antes
+
+
+def test_todo_endereco_de_icone_leva_a_mesma_versao_e_o_servidor_entrega_com_e_sem_ela():
+    cliente = TestClient(main.app)
+    icones = re.findall(r'href="(icons/[^"]+)"', cliente.get("/").text)
+    icones += [icone["src"] for icone in cliente.get("/manifest.json").json()["icons"]]
+    assert len(icones) == 7
+    assert len({icone.partition("?")[2] for icone in icones}) == 1
+    for icone in icones:
+        com, sem = cliente.get(f"/{icone}"), cliente.get(f"/{icone.split('?')[0]}")
+        assert (com.status_code, com.headers["content-type"]) == (200, "image/png")
+        assert com.content == sem.content
 
 
 def test_o_globo_funciona_sem_internet_e_sem_placa_de_video():
