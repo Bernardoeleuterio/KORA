@@ -10,6 +10,7 @@ from backend.brain import (  # noqa: E402
     agenda,
     agentes,
     agentes_programas,
+    cerebro_claude,
     cerebros,
     conectores,
     confirmacao,
@@ -90,6 +91,11 @@ def sem_cerebro_escolhido(monkeypatch, tmp_path):
     monkeypatch.setattr(config, "KORA_CEREBRO_CLAUDE", False)
     monkeypatch.setattr(piloto, "no_aplicativo", False)
     monkeypatch.setattr(cerebros, "_descansos", {})
+    # Um programa abrindo sozinho confundiria os testes: os que precisam chamam cerebros.arrumar.
+    monkeypatch.setattr(cerebros, "arrumar_em_segundo_plano", lambda: None)
+    monkeypatch.setattr(cerebro_claude, "_acabou", False)
+    yield
+    cerebro_claude.fechar()
 
 
 @pytest.fixture(autouse=True)

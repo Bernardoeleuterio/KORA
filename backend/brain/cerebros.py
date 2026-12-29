@@ -17,7 +17,7 @@ from fastapi import APIRouter, HTTPException, status
 from pydantic import BaseModel, StrictBool
 
 from backend import config
-from backend.brain import cerebro_claude, imagem, llm, modelos, piloto
+from backend.brain import cerebro_claude, imagem, llm, modelos, piloto, tools
 from backend.brain.cerebro_claude import CerebroFalhou
 
 logger = logging.getLogger("kora.cerebro")
@@ -44,6 +44,12 @@ class Cerebro(Protocol):
 
     def perguntar(self, modelo: str, mensagem: str, **pedido) -> object: ...
 
+    def preparar(self, modelo: str) -> None:
+        """Deixa pronto para a proxima mensagem, sem mandar nada para fora."""
+
+    def fechar(self) -> None:
+        """Larga o que `preparar` ou `perguntar` deixaram aberto."""
+
 
 class Gemini:
     id = "gemini"
@@ -57,6 +63,10 @@ class Gemini:
 
     def perguntar(self, _modelo: str, mensagem: str, **pedido) -> object:
         return llm.perguntar(mensagem, **pedido)
+
+    def preparar(self, _modelo: str) -> None: ...
+
+    def fechar(self) -> None: ...
 
 
 class Claude:
@@ -73,6 +83,12 @@ class Claude:
     def perguntar(self, modelo: str, mensagem: str, **pedido) -> object:
         return cerebro_claude.perguntar(modelo, mensagem, **pedido)
 
+    def preparar(self, modelo: str) -> None:
+        cerebro_claude.preparar(modelo, tools.do_turno())
+
+    def fechar(self) -> None:
+        cerebro_claude.fechar()
+
 
 class Antigravity:
     id = "antigravity"
@@ -86,6 +102,10 @@ class Antigravity:
 
     def perguntar(self, _modelo: str, mensagem: str, **pedido) -> object:
         raise CerebroFalhou(cerebro_claude.NAO_ABRIU)
+
+    def preparar(self, _modelo: str) -> None: ...
+
+    def fechar(self) -> None: ...
 
 
 GEMINI = Gemini()
@@ -196,23 +216,23 @@ class Vez:
     """Quem responde uma mensagem. Decidido no comeco: trocar de cerebro no meio so vale para a proxima."""
 
     def __init__(self, cerebro: Cerebro = GEMINI, modelo: str = "", aviso: str = ""):
-        self._cerebro = cerebro
-        self._modelo = modelo
+        self.cerebro = cerebro
+        self.modelo = modelo
         # Para a tela, junto da resposta.
         self.aviso = aviso
 
     @property
     def nome(self) -> str:
-        return self._cerebro.nome
+        return self.cerebro.nome
 
     def perguntar(self, mensagem: str, foto: imagem.Foto | None = None, **pedido) -> object:
-        if self._cerebro is not GEMINI and foto:
+        if self.cerebro is not GEMINI and foto:
             self._passar_ao_gemini(f"O {self.nome} ainda não vê fotos por aqui")
-        if self._cerebro is not GEMINI:
+        if self.cerebro is not GEMINI:
             try:
-                resposta = self._cerebro.perguntar(self._modelo, mensagem, **pedido)
+                resposta = self.cerebro.perguntar(self.modelo, mensagem, **pedido)
             except CerebroFalhou as erro:
-                frase = _descansar(self._cerebro, erro)
+                frase = _descansar(self.cerebro, erro)
                 if modelos.algo_ja_foi_feito():
                     # O Gemini poderia repetir o que ja rodou: main conta o que foi feito, sem perguntar a ninguem.
                     self.aviso = f"{frase}. Por enquanto, as próximas respostas são do Gemini."
@@ -221,6 +241,9 @@ class Vez:
             else:
                 self.aviso = getattr(resposta, "aviso", "")
                 return resposta
+            finally:
+                # A resposta pode ter gasto o programa aberto: o proximo ja vai abrindo enquanto o dono le.
+                arrumar_em_segundo_plano()
         extras = {"foto": foto} if foto else {}
         try:
             return GEMINI.perguntar("", mensagem, **pedido, **extras)
@@ -231,7 +254,7 @@ class Vez:
 
     def _passar_ao_gemini(self, frase: str) -> None:
         self.aviso = f"{frase}. Usei o Gemini."
-        self._cerebro = GEMINI
+        self.cerebro = GEMINI
 
 
 def da_vez() -> Vez:
@@ -246,6 +269,41 @@ def da_vez() -> Vez:
     if motivo := _descansando(cerebro) or cerebro.indisponivel():
         return Vez(aviso=f"{motivo.rstrip('.')}. Usei o Gemini.")
     return Vez(cerebro, escolha.modelo)
+
+
+# --- O que fica aberto ---
+
+
+_arrumando = threading.Lock()
+
+
+def arrumar() -> None:
+    """Deixa pronto o cerebro escolhido e fecha os outros. Sem mensagem, nada sai deste computador."""
+    # Uma de cada vez, lendo a escolha so aqui dentro: a ultima troca do dono e a que vale.
+    with _arrumando:
+        vez = da_vez()
+        for cerebro in CEREBROS.values():
+            if cerebro is not vez.cerebro:
+                cerebro.fechar()
+        try:
+            vez.cerebro.preparar(vez.modelo)
+        except Exception as erro:
+            # Sem pressa: a proxima mensagem tenta de novo, e ai avisa o dono.
+            logger.warning("Nao consegui deixar o %s pronto (%s)", vez.nome, type(erro).__name__)
+
+
+def arrumar_em_segundo_plano() -> None:
+    if ligado():
+        threading.Thread(target=arrumar, daemon=True).start()
+
+
+def ao_abrir() -> None:
+    cerebro_claude.limpar_sobras()
+    arrumar_em_segundo_plano()
+
+
+def ao_fechar() -> None:
+    cerebro_claude.acabar()
 
 
 # --- A tela ---
@@ -315,4 +373,5 @@ def escolher_cerebro(pedido: Pedido) -> dict:
             ) from erro
     # Escolher de novo e tentar de novo.
     _descansos.pop(cerebro.id, None)
+    arrumar_em_segundo_plano()
     return _para_tela()

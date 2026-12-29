@@ -13,7 +13,7 @@ from starlette.responses import FileResponse, HTMLResponse, PlainTextResponse
 
 from aplicativo import windows
 from backend import main, tela_offline
-from backend.brain import piloto
+from backend.brain import cerebros, piloto
 
 SEGUNDOS_PARA_ENCERRAR = 3
 
@@ -103,7 +103,11 @@ def ligar(porta: int, iniciador: int) -> None:
         servidor.should_exit = True
 
     threading.Thread(target=vigiar, daemon=True).start()
-    servidor.run()
+    cerebros.ao_abrir()
+    try:
+        servidor.run()
+    finally:
+        cerebros.ao_fechar()
 
 
 if __name__ == "__main__":

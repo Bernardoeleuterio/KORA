@@ -1,7 +1,9 @@
-"""A porta por onde um cerebro de fora pede as ferramentas da KORA: um servidor MCP so deste computador, que vive so uma resposta.
+"""A porta por onde um cerebro de fora pede as ferramentas da KORA: um servidor MCP so deste computador.
 
-Quem executa e sempre a KORA, na propria thread do turno: a trava de confirmacao.py depende disso, porque fora de
-um turno ela deixaria passar. O programa so recebe o nome, a descricao e o resultado de cada ferramenta.
+Ela vive junto com o programa, mas so age durante um turno (ver `turno`): fora dele, toda chamada e recusada, mesmo
+com a senha certa. Quem executa e sempre a KORA, na propria thread do turno: a trava de confirmacao.py depende disso,
+porque fora de um turno ela deixaria passar. E so executa o que o programa anunciou naquele mesmo turno: uma chamada
+atrasada, de um turno anterior, nao tem anuncio. O programa so recebe o nome, a descricao e o resultado.
 """
 
 import inspect
@@ -11,7 +13,8 @@ import queue
 import secrets
 import threading
 import typing
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -32,6 +35,7 @@ MAX_NOME = 64
 MAX_CHAMADAS = 25
 MIN_SEGREDO = 8
 NAO_ATENDE_MAIS = {"error": "Esta resposta ja terminou"}
+NAO_ANUNCIADA = {"error": "Esse pedido nao faz parte desta resposta"}
 
 
 @dataclass
@@ -64,48 +68,39 @@ def _conferir(ferramenta: Callable, argumentos: object) -> dict:
     return argumentos
 
 
-class Porta:
-    """Use com `with`, dentro do turno. As chamadas chegam em `caixa`; quem tem o turno responde com `atender`."""
+def declarar(ferramentas: list[Callable]) -> list[dict]:
+    """O que o programa fica sabendo de cada ferramenta."""
+    funcoes = [reserva._declarar(f)["function"] for f in ferramentas if len(Porta.nome_la_fora(f.__name__)) <= MAX_NOME]
+    return [
+        {
+            "name": funcao["name"],
+            "description": funcao["description"] or "",
+            "inputSchema": funcao["parameters"],
+            # Sem isto, o Claude Code guardaria em arquivo um resultado maior que 50 mil letras.
+            "_meta": {"anthropic/maxResultSizeChars": MAX_RESULTADO},
+        }
+        for funcao in funcoes
+    ]
 
-    def __init__(self, ferramentas: list[Callable], caixa: queue.Queue):
-        if confirmacao.turno_atual() is None:
-            raise RuntimeError("As ferramentas da KORA so funcionam dentro de uma conversa")
-        self._por_nome = {f.__name__: f for f in ferramentas if len(self.nome_la_fora(f.__name__)) <= MAX_NOME}
-        self._caixa = caixa
-        self._feitas: dict[str, Chamada] = {}
-        self._trava = threading.Lock()
-        self._aberta = True
-        self.senha = secrets.token_urlsafe(32)
+
+class Vez:
+    """O que vale so durante uma resposta. Chega em `caixa`; a thread do turno responde com `atender`."""
+
+    def __init__(self, turno: confirmacao.Turno, ferramentas: list[Callable], caixa: queue.Queue):
+        self._turno = turno
+        self._por_nome = {f.__name__: f for f in ferramentas if len(Porta.nome_la_fora(f.__name__)) <= MAX_NOME}
+        self.caixa = caixa
+        self.feitas: dict[str, Chamada] = {}
+        self._anunciadas: list[tuple[object, object]] = []
         # O que foi usado, no formato do Gemini (ver acoes.listar e opcoes.ler).
         self.consultas: list[types.Content] = []
 
-    @staticmethod
-    def nome_la_fora(nome: str) -> str:
-        return f"mcp__{NOME}__{nome}"
+    def anunciar(self, nome: str, argumentos: object) -> None:
+        """O programa escreveu, neste turno, que vai usar esta ferramenta."""
+        self._anunciadas.append((nome, argumentos or {}))
 
-    @property
-    def nomes(self) -> set[str]:
-        return {self.nome_la_fora(nome) for nome in self._por_nome}
-
-    @property
-    def endereco(self) -> str:
-        return f"http://127.0.0.1:{self._servidor.server_port}/mcp"
-
-    def __enter__(self) -> "Porta":
-        self._servidor = ThreadingHTTPServer(("127.0.0.1", 0), _atendente(self))
-        self._servidor.daemon_threads = True
-        threading.Thread(target=self._servidor.serve_forever, args=(0.1,), daemon=True).start()
-        return self
-
-    def __exit__(self, *_) -> None:
-        with self._trava:
-            self._aberta = False
-            for chamada in self._feitas.values():
-                chamada.pronta.set()
-        self._servidor.shutdown()
-        self._servidor.server_close()
-
-    # --- Na thread do turno ---
+    def foi_anunciada(self, chamada: Chamada) -> bool:
+        return (Porta.nome_la_fora(chamada.nome), chamada.argumentos) in self._anunciadas
 
     def atender(self, chamada: Chamada, texto_antes: str = "") -> None:
         """Executa a ferramenta. `texto_antes` e o que o cerebro escreveu antes de pedir."""
@@ -122,13 +117,22 @@ class Porta:
             ]
         chamada.pronta.set()
 
+    @staticmethod
+    def recusar(chamada: Chamada) -> None:
+        chamada.retorno = dict(NAO_ANUNCIADA)
+        chamada.pronta.set()
+
     def _executar(self, chamada: Chamada) -> dict:
+        if confirmacao.turno_atual() is not self._turno:
+            return dict(NAO_ATENDE_MAIS)
+        if not self.foi_anunciada(chamada):
+            return dict(NAO_ANUNCIADA)
+        # Cada anuncio vale uma execucao.
+        self._anunciadas.remove((Porta.nome_la_fora(chamada.nome), chamada.argumentos))
         ferramenta = self._por_nome.get(chamada.nome)
         if ferramenta is None:
             return {"error": "Essa ferramenta nao existe na KORA"}
-        if confirmacao.turno_atual() is None:
-            return dict(NAO_ATENDE_MAIS)
-        if len(self._feitas) > MAX_CHAMADAS:
+        if len(self.feitas) > MAX_CHAMADAS:
             return {"error": "Ferramentas demais em uma resposta so: responda com o que ja tem"}
         try:
             return {"result": ferramenta(**_conferir(ferramenta, chamada.argumentos))}
@@ -136,18 +140,71 @@ class Porta:
             logger.warning("A ferramenta %s deu erro (%s)", chamada.nome, type(erro).__name__)
             return {"error": str(erro)}
 
+
+class Porta:
+    """Use com `with`, enquanto o programa estiver aberto. A senha nasce e morre com ela."""
+
+    def __init__(self, ferramentas: list[Callable]):
+        self.declaracoes = declarar(ferramentas)
+        self._trava = threading.Lock()
+        self._vez: Vez | None = None
+        self.senha = secrets.token_urlsafe(32)
+
+    @staticmethod
+    def nome_la_fora(nome: str) -> str:
+        return f"mcp__{NOME}__{nome}"
+
+    @property
+    def nomes(self) -> set[str]:
+        return {self.nome_la_fora(declaracao["name"]) for declaracao in self.declaracoes}
+
+    @property
+    def endereco(self) -> str:
+        return f"http://127.0.0.1:{self._servidor.server_port}/mcp"
+
+    def __enter__(self) -> "Porta":
+        self._servidor = ThreadingHTTPServer(("127.0.0.1", 0), _atendente(self))
+        self._servidor.daemon_threads = True
+        threading.Thread(target=self._servidor.serve_forever, args=(0.1,), daemon=True).start()
+        return self
+
+    def __exit__(self, *_) -> None:
+        self._servidor.shutdown()
+        self._servidor.server_close()
+
+    @contextmanager
+    def turno(self, ferramentas: list[Callable], caixa: queue.Queue) -> Iterator[Vez]:
+        """Deixa a porta agir ate o fim do bloco. So dentro de um turno da KORA, e um de cada vez."""
+        turno = confirmacao.turno_atual()
+        if turno is None:
+            raise RuntimeError("As ferramentas da KORA so funcionam dentro de uma conversa")
+        vez = Vez(turno, ferramentas, caixa)
+        with self._trava:
+            if self._vez is not None:
+                raise RuntimeError("A porta ja esta em outra resposta")
+            self._vez = vez
+        try:
+            yield vez
+        finally:
+            with self._trava:
+                self._vez = None
+                for chamada in vez.feitas.values():
+                    chamada.pronta.set()
+
     # --- Nas threads do servidor ---
 
     def _pedir(self, id_do_pedido: object, nome: object, argumentos: object) -> dict:
         # Se a conexao cair, o programa repete o mesmo pedido: ele recebe o resultado, sem executar de novo.
         marca = json.dumps([id_do_pedido, nome, argumentos], sort_keys=True)
         with self._trava:
-            if not self._aberta:
+            vez = self._vez
+            if vez is None:
+                logger.warning("Uma ferramenta foi pedida fora de uma resposta, e eu recusei")
                 return dict(NAO_ATENDE_MAIS)
-            chamada = self._feitas.get(marca)
+            chamada = vez.feitas.get(marca)
             if chamada is None:
-                chamada = self._feitas[marca] = Chamada(str(nome), argumentos)
-                self._caixa.put(chamada)
+                chamada = vez.feitas[marca] = Chamada(str(nome), argumentos)
+                vez.caixa.put(chamada)
         chamada.pronta.wait()
         return chamada.retorno
 
@@ -165,7 +222,7 @@ class Porta:
                 "serverInfo": {"name": NOME, "version": "1"},
             }
         elif metodo == "tools/list":
-            resultado = {"tools": [self._declarar(ferramenta) for ferramenta in self._por_nome.values()]}
+            resultado = {"tools": self.declaracoes}
         elif metodo == "tools/call":
             retorno = self._pedir(pedido["id"], parametros.get("name"), parametros.get("arguments") or {})
             texto = _sem_segredos(json.dumps(retorno, ensure_ascii=False, default=str))
@@ -179,17 +236,6 @@ class Porta:
             erro = {"code": -32601, "message": "Metodo desconhecido"}
             return {"jsonrpc": "2.0", "id": pedido["id"], "error": erro}
         return {"jsonrpc": "2.0", "id": pedido["id"], "result": resultado}
-
-    @staticmethod
-    def _declarar(ferramenta: Callable) -> dict:
-        funcao = reserva._declarar(ferramenta)["function"]
-        return {
-            "name": funcao["name"],
-            "description": funcao["description"] or "",
-            "inputSchema": funcao["parameters"],
-            # Sem isto, o Claude Code guardaria em arquivo um resultado maior que 50 mil letras.
-            "_meta": {"anthropic/maxResultSizeChars": MAX_RESULTADO},
-        }
 
 
 def _atendente(porta: Porta) -> type[BaseHTTPRequestHandler]:

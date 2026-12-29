@@ -164,13 +164,16 @@ def test_claude_responde_com_as_ferramentas_da_kora(claude, cofre, gemini):
     assert (resposta.aviso, gemini) == (None, [])
     diario = claude.diario
     assert diario["resultados"] == [{"result": "comprar leite\nestudar"}]
-    assert json.loads(diario["entrada"]) == {
+    pedido = json.loads(diario["entrada"])
+    assert pedido.pop("agora").startswith("Agora: ")
+    assert pedido == {
         "conversa": [{"papel": "usuario", "conteudo": "mensagem antiga"}],
         "mensagem_de_agora": "o que falta?",
     }
     assert "gosta de café" in diario["instrucao"] and "KORA" in diario["instrucao"]
     assert {f["name"] for f in diario["ferramentas"]} == {f.__name__ for f in tools.do_turno()}
     # Nada fica para tras: nem o programa, nem a pasta com a memoria e a senha da porta.
+    cerebro_claude.fechar()
     assert claude.processos[0].poll() is not None
     assert not Path(diario["pasta"]).exists()
 
@@ -251,10 +254,11 @@ def test_o_nao_continua_valendo_depois_da_troca(claude, cofre, gemini):
     assert cofre.gravadas == []
 
 
-def test_fora_de_um_turno_a_porta_nem_abre():
+def test_fora_de_um_turno_a_porta_nao_age():
     # Ali a trava deixaria passar sem perguntar.
-    with pytest.raises(RuntimeError):
-        cerebro_porta.Porta(tools.FERRAMENTAS, queue.Queue())
+    with cerebro_porta.Porta(tools.FERRAMENTAS) as porta, pytest.raises(RuntimeError):
+        with porta.turno(tools.FERRAMENTAS, queue.Queue()):
+            pass
 
 
 def test_argumento_com_tipo_errado_nao_vira_autorizacao(claude, cofre, gemini, monkeypatch):
@@ -558,7 +562,7 @@ def test_quem_nao_esta_pronto_aparece_com_o_motivo_e_nao_e_escolhido(monkeypatch
     tela = cliente()
     dados = {c["id"]: c for c in tela.get("/cerebro").json()["cerebros"]}
     assert list(dados) == ["claude", "antigravity", "gemini"]
-    assert "falta o primeiro teste" in dados["claude"]["motivo"]
+    assert "Desligado" in dados["claude"]["motivo"]
     assert "contas suspensas" in dados["antigravity"]["motivo"]
     assert dados["gemini"]["motivo"] == ""
     assert [m["nome"] for m in dados["claude"]["modelos"]] == ["Sonnet", "Opus", "Haiku"]
@@ -581,13 +585,13 @@ def test_claude_sem_instalar_diz_como_resolver(monkeypatch):
 # --- A porta ---
 
 
-def _atender_em_segundo_plano(porta, caixa):
+def _atender_em_segundo_plano(vez, caixa):
     """Os testes abaixo usam a thread do teste como programa: outra, com o mesmo turno, faz o papel da KORA."""
     import contextvars
 
     def atender():
         while (chamada := caixa.get()) is not None:
-            porta.atender(chamada)
+            vez.atender(chamada)
 
     linha = threading.Thread(target=contextvars.copy_context().run, args=(atender,), daemon=True)
     linha.start()
@@ -603,7 +607,7 @@ def test_a_porta_so_abre_com_a_senha_dela_e_neste_pc():
         except urllib.error.HTTPError as erro:
             return erro.code
 
-    with confirmacao.novo_turno(), cerebro_porta.Porta([], queue.Queue()) as porta:
+    with cerebro_porta.Porta([]) as porta:
         assert porta.endereco.startswith("http://127.0.0.1:")
         assert pedir(porta) == 200
         assert pedir(porta, Authorization="Bearer errada") == 403
@@ -631,8 +635,10 @@ def test_a_porta_fala_com_o_cliente_oficial_do_mcp(cofre):
                 return lista.tools, volta
 
     caixa = queue.Queue()
-    with confirmacao.novo_turno(), cerebro_porta.Porta(tools.FERRAMENTAS, caixa) as porta:
-        linha = _atender_em_segundo_plano(porta, caixa)
+    feitas = tools.FERRAMENTAS
+    with confirmacao.novo_turno(), cerebro_porta.Porta(feitas) as porta, porta.turno(feitas, caixa) as vez:
+        vez.anunciar("mcp__kora__ler_nota", {"caminho_relativo": "Curso.md"})
+        linha = _atender_em_segundo_plano(vez, caixa)
         ferramentas, volta = asyncio.run(conversar(porta))
         caixa.put(None)
         linha.join(5)
@@ -643,8 +649,10 @@ def test_a_porta_fala_com_o_cliente_oficial_do_mcp(cofre):
 def test_nota_enorme_vira_erro_em_vez_de_vir_cortada(cofre):
     (cofre.pasta / "Curso.md").write_text("a" * (cerebro_porta.MAX_RESULTADO + 1), encoding="utf-8")
     caixa = queue.Queue()
-    with confirmacao.novo_turno(), cerebro_porta.Porta(tools.FERRAMENTAS, caixa) as porta:
-        linha = _atender_em_segundo_plano(porta, caixa)
+    feitas = tools.FERRAMENTAS
+    with confirmacao.novo_turno(), cerebro_porta.Porta(feitas) as porta, porta.turno(feitas, caixa) as vez:
+        vez.anunciar("mcp__kora__ler_nota", {"caminho_relativo": "Curso.md"})
+        linha = _atender_em_segundo_plano(vez, caixa)
         pedido = {"id": 1, "method": "tools/call", "params": {"name": "ler_nota", "arguments": {"caminho_relativo": "Curso.md"}}}
         resultado = porta.responder(pedido)["result"]
         caixa.put(None)

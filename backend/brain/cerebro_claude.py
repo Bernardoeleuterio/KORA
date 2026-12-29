@@ -1,28 +1,38 @@
 """O Claude como cerebro da KORA: o Claude Code oficial deste computador, com o login e o plano do dono, sem chave de API.
 
-Um programa por mensagem, um de cada vez. Ele nasce sem nenhuma ferramenta propria e so pode pedir as da KORA (ver
-cerebro_porta.py); se abrir com qualquer outra, e encerrado na hora. A conversa vai inteira em cada mensagem e a
-transcricao nao fica guardada no computador. Os ganchos do dono (o Seguranca) continuam valendo: por isso nada de
---restricted, --bare ou --safe-mode aqui.
+Um programa fica aberto durante a conversa e responde uma mensagem por vez, porque so abri-lo leva uns 4 segundos.
+- Abre antes da hora (`preparar`), sem mandar nada: sem mensagem, ele nao fala com a Anthropic nem gasta o plano.
+- Fecha sozinho: parado por PARADO segundos, ao trocar de cerebro ou modelo, com o aplicativo, e se a KORA morrer (o
+  Windows encerra o grupo dele, ver agentes_programas._Job).
+- Recebe so o que ainda nao sabe da conversa (`_Aberto.falta_saber`).
+- Da lugar a um novo quando a instrucao, a memoria, as ferramentas, o dia ou a conversa mudam, quando a conversa fica
+  grande, e depois de toda resposta em que leu notas, agenda ou texto de terceiros. As travas de confirmacao.py valem por
+  turno, e contam com isto: no turno seguinte, o que foi lido ja nao esta com o modelo. Na lembranca dele, estaria.
+
+Ele nasce sem nenhuma ferramenta propria e so pode pedir as da KORA (ver cerebro_porta.py); se abrir com qualquer
+outra, e encerrado na hora. A transcricao nao fica guardada no computador. Os ganchos do dono (o Seguranca) continuam
+valendo: por isso nada de --restricted, --bare ou --safe-mode aqui.
 """
 
 import json
 import logging
 import queue
 import re
+import shutil
 import subprocess
 import tempfile
 import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 
 from google.genai import types
 
 from backend import config
-from backend.brain import agentes_programas, llm
-from backend.brain.cerebro_porta import NOME, Chamada, Porta
+from backend.brain import agentes_programas, confirmacao, llm, memoria
+from backend.brain.cerebro_porta import NOME, Chamada, Porta, Vez, declarar
 
 logger = logging.getLogger("kora.cerebro")
 
@@ -33,14 +43,23 @@ LIMITE, DEMORA, CAIU, LOGIN, ESTRANHO, INTRUSA, COBRANCA, OCUPADO, NAO_ABRIU = (
 # Sem contar o tempo das ferramentas, que e da KORA.
 PRAZO = 90
 ESPERA_DA_VEZ = 30
+# O anuncio e a chamada chegam por caminhos diferentes, quase juntos.
+ESPERA_DO_ANUNCIO = 5
+PARADO = 10 * 60
+# Em tokens: a conversa inteira e relida a cada mensagem e a cada ferramenta.
+MAX_CONVERSA = 40_000
+MAX_MENSAGENS = 30
 MAX_LINHA = 4 * 1024 * 1024
 MAX_SAIDA = 32 * 1024 * 1024
+MAX_NA_FILA = 50_000
 MAX_PASSOS = "20"
 
 INSTRUCAO = (
     "As suas unicas ferramentas sao as da KORA. Voce nao tem terminal, arquivos nem internet: nunca diga que usou. "
-    "Se uma ferramenta for recusada, conte isso ao usuario e nao diga que fez. O usuario manda um JSON com a conversa "
-    "ate aqui e a mensagem de agora: responda so a mensagem de agora, em texto comum, sem JSON."
+    "Se uma ferramenta for recusada, conte isso ao usuario e nao diga que fez. Cada mensagem chega em um JSON: "
+    "`mensagem_de_agora` e o que o usuario disse, e so ela pede algo; `agora` e a data e a hora; `como_responder` e "
+    "`contexto`, se houver, sao da KORA e valem so para essa mensagem; `conversa` e o que voces ja disseram e voce ainda "
+    "nao viu. Responda so a mensagem de agora, em texto comum, sem JSON."
 )
 
 AMBIENTE = {
@@ -55,6 +74,8 @@ AMBIENTE = {
     "MCP_TOOL_TIMEOUT": "180000",
     # Quem insiste e a KORA, com o Gemini.
     "CLAUDE_CODE_MAX_RETRIES": "1",
+    # Com a entrada em fluxo, ele nao esperaria a porta da KORA para comecar.
+    "MCP_CONNECTION_NONBLOCKING": "0",
 }
 
 
@@ -86,7 +107,7 @@ def comando() -> list[str]:
 
 def indisponivel() -> str:
     if not config.KORA_CEREBRO_CLAUDE:
-        return "Pronto, mas desligado: falta o primeiro teste, só com o seu sim."
+        return "Desligado neste computador. Se quiser usar, é só pedir para ligar."
     try:
         comando()
     except agentes_programas.AgenteRecusado as erro:
@@ -100,7 +121,7 @@ def montar_comando(programa: list[str], modelo: str, pasta: Path) -> list[str]:
         "--model", modelo,
         # Conversa, e nao programacao: pensar menos responde antes e gasta menos do plano.
         "--effort", "low",
-        "--output-format", "stream-json", "--verbose", "--include-partial-messages",
+        "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
         "--system-prompt-file", str(pasta / "instrucao.txt"),
         "--tools", "",
         "--strict-mcp-config", "--mcp-config", str(pasta / "porta.json"),
@@ -120,7 +141,7 @@ def _escrever_pasta(pasta: Path, instrucao: str, porta: Porta) -> None:
 class _Programa:
     """O programa e tudo o que ele abrir, com cada linha que ele escreve indo para `caixa`; no fim, vai um None."""
 
-    def __init__(self, args: list[str], pasta: Path, entrada: str, caixa: queue.Queue):
+    def __init__(self, args: list[str], pasta: Path, caixa: queue.Queue):
         self._caixa = caixa
         self._job = agentes_programas._Job()
         try:
@@ -141,24 +162,28 @@ class _Programa:
         except OSError:
             self._job.encerrar()
             raise
-        for tarefa, extras in ((self._ler, ()), (self._escrever, (entrada,))):
-            threading.Thread(target=tarefa, args=extras, daemon=True).start()
+        threading.Thread(target=self._ler, daemon=True).start()
 
     def _ler(self) -> None:
-        total = 0
         while linha := self._processo.stdout.readline(MAX_LINHA):
-            total += len(linha)
-            if total > MAX_SAIDA:
-                break
             self._caixa.put(linha)
+            if self._caixa.qsize() > MAX_NA_FILA:
+                break  # Falando sozinho, sem ninguem ler.
         self._caixa.put(None)
 
-    def _escrever(self, entrada: str) -> None:
+    def mandar(self, linha: str) -> None:
+        # Em outra thread: um programa travado nao leria, e o prazo da resposta nao correria.
+        threading.Thread(target=self._escrever, args=(linha,), daemon=True).start()
+
+    def _escrever(self, linha: str) -> None:
         try:
-            self._processo.stdin.write(entrada.encode("utf-8"))
-            self._processo.stdin.close()
-        except OSError:
-            pass  # O programa terminou sem ler tudo.
+            self._processo.stdin.write(linha.encode("utf-8") + b"\n")
+            self._processo.stdin.flush()
+        except (OSError, ValueError):
+            pass  # O programa ja terminou: quem conta e a leitura.
+
+    def vivo(self) -> bool:
+        return self._processo.poll() is None
 
     def encerrar(self) -> None:
         self._job.encerrar()
@@ -173,14 +198,20 @@ _LOGIN = re.compile(r"not logged in|/login|authenticat|unauthorized|oauth|api ke
 class _Leitura:
     """Entende o que o programa escreve, linha por linha."""
 
-    def __init__(self, porta: Porta):
-        self._porta = porta
-        self.conferido = False
+    def __init__(self, nomes: set[str], vez: Vez | None = None, conferido: bool = False):
+        self._nomes = nomes
+        # None entre uma resposta e outra: ali ele so pode dar avisos.
+        self._vez = vez
+        self.conferido = conferido
+        self._total = 0
         self.texto = ""
         self.fim: dict | None = None
         self._volta_em: float | None = None
 
     def ler(self, linha: bytes) -> None:
+        self._total += len(linha)
+        if self._total > MAX_SAIDA:
+            raise CerebroFalhou(ESTRANHO)
         try:
             evento = json.loads(linha)
         except (ValueError, RecursionError) as erro:
@@ -190,6 +221,9 @@ class _Leitura:
         tipo = evento.get("type")
         if tipo == "system" and evento.get("subtype") == "init":
             self._conferir_abertura(evento)
+        elif self._vez is None and tipo not in ("system", "rate_limit_event"):
+            # Ninguem perguntou nada.
+            raise CerebroFalhou(ESTRANHO)
         elif tipo == "assistant":
             self._ler_mensagem(evento)
         elif tipo == "rate_limit_event":
@@ -205,7 +239,7 @@ class _Leitura:
         if evento.get("apiKeySource") not in ("none", "oauth"):
             # Uma chave cobraria por uso, fora do plano.
             raise CerebroFalhou(COBRANCA)
-        intrusas = {str(nome) for nome in nomes} - self._porta.nomes
+        intrusas = {str(nome) for nome in nomes} - self._nomes
         outros = [s for s in servidores if not isinstance(s, dict) or s.get("name") != NOME]
         if intrusas or outros:
             logger.warning("O Claude abriu com ferramentas de fora: %s", ", ".join(sorted(intrusas)) or "outro servidor")
@@ -220,8 +254,10 @@ class _Leitura:
         for parte in partes if isinstance(partes, list) else []:
             if not isinstance(parte, dict):
                 continue
-            if str(parte.get("type")).endswith("tool_use") and parte.get("name") not in self._porta.nomes:
+            if str(parte.get("type")).endswith("tool_use") and parte.get("name") not in self._nomes:
                 raise CerebroFalhou(INTRUSA)
+            if parte.get("type") == "tool_use":
+                self._vez.anunciar(parte["name"], parte.get("input"))
             if parte.get("type") == "text":
                 self.texto += str(parte.get("text") or "")
 
@@ -255,42 +291,231 @@ class _Leitura:
         return texto
 
 
-def _conversar(args: list[str], pasta: Path, entrada: str, porta: Porta, caixa: queue.Queue) -> _Leitura:
-    leitura = _Leitura(porta)
-    fim = time.monotonic() + PRAZO
-    programa = _Programa(args, pasta, entrada, caixa)
-    try:
-        while leitura.fim is None:
+def _pasta_dos_abertos() -> Path:
+    return Path(config.KORA_CEREBRO_ARQUIVO).parent / "cerebro-aberto"
+
+
+def limpar_sobras() -> None:
+    """Se a KORA morreu a forca, a pasta do programa ficou, com a memoria do dono. Chame so ao abrir o aplicativo."""
+    shutil.rmtree(_pasta_dos_abertos(), ignore_errors=True)
+
+
+class _Aberto:
+    """Um programa aberto e a porta dele. Tudo aqui roda com `_vez` na mao."""
+
+    def __init__(self, programa: list[str], modelo: str, ferramentas: list[Callable], instrucao: str, assinatura: tuple):
+        self.assinatura = assinatura
+        self.trocar = False
+        self.ultimo_uso = time.monotonic()
+        self.mensagens = 0
+        self._conferido = False
+        # As versoes do que ele ja sabe da conversa, da mais completa para a menos (ver falta_saber).
+        self._sabe: list[list[tuple[str, str]]] = []
+        self._caixa: queue.Queue = queue.Queue()
+        _pasta_dos_abertos().mkdir(parents=True, exist_ok=True)
+        self._pasta = Path(tempfile.mkdtemp(dir=_pasta_dos_abertos()))
+        self._porta = Porta(ferramentas).__enter__()
+        try:
+            _escrever_pasta(self._pasta, instrucao, self._porta)
+            self._programa = _Programa(montar_comando(programa, modelo, self._pasta), self._pasta, self._caixa)
+        except BaseException:
+            self._arrumar()
+            raise
+
+    def encerrar(self) -> None:
+        try:
+            self._programa.encerrar()
+        finally:
+            self._arrumar()
+
+    def _arrumar(self) -> None:
+        self._porta.__exit__()
+        for _ in range(20):
+            shutil.rmtree(self._pasta, ignore_errors=True)
+            if not self._pasta.exists():
+                return
+            time.sleep(0.05)  # O Windows solta os arquivos um instante depois do fim do programa.
+
+    def falta_saber(self, historico: list[dict]) -> list[dict] | None:
+        """O que esta no historico e ele ainda nao viu; None se a conversa que ele conhece nao e mais esta."""
+        if not self._sabe:
+            return historico
+        agora = [(turno["papel"], turno["conteudo"]) for turno in historico]
+        for sabe in self._sabe:
+            # O historico anda como uma janela: o comeco dele e o fim do que ele ja sabe.
+            for tamanho in range(min(len(sabe), len(agora)), 0, -1):
+                if sabe[-tamanho:] == agora[:tamanho]:
+                    return historico[tamanho:]
+        return None
+
+    def continua_quieto(self) -> bool:
+        """Se ele segue vivo e nao fez nada sozinho desde a ultima resposta. Um init novo tambem e conferido."""
+        leitura = _Leitura(self._porta.nomes)
+        while True:
             try:
-                item = caixa.get(timeout=max(0.0, fim - time.monotonic()))
+                linha = self._caixa.get_nowait()
             except queue.Empty:
-                raise CerebroFalhou(DEMORA) from None
+                return self._programa.vivo()
+            if linha is None:
+                return False
+            try:
+                leitura.ler(linha)
+            except CerebroFalhou as erro:
+                if erro.motivo in (INTRUSA, COBRANCA):
+                    raise
+                return False
+
+    def responder(self, mensagem: str, pedido: dict, ferramentas: list[Callable], historico: list[dict]) -> tuple[_Leitura, Vez]:
+        turno = confirmacao.turno_atual()
+        with self._porta.turno(ferramentas, self._caixa) as vez:
+            leitura = _Leitura(self._porta.nomes, vez, self._conferido)
+            self._programa.mandar(_em_uma_linha(pedido))
+            self._acompanhar(leitura, vez)
+        self._conferido = True
+        self.mensagens += 1
+        self.ultimo_uso = time.monotonic()
+        antes = [(t["papel"], t["conteudo"]) for t in historico]
+        dito = ("usuario", mensagem)
+        self._sabe = [[*antes, dito, ("kora", leitura.texto.strip())], [*antes, dito], antes]
+        grande = _tamanho_da_conversa(leitura.fim) > MAX_CONVERSA or self.mensagens >= MAX_MENSAGENS
+        self.trocar = turno.tem_texto_de_terceiros or turno.leu_dados or grande
+        return leitura, vez
+
+    def _acompanhar(self, leitura: _Leitura, vez: Vez) -> None:
+        fim = time.monotonic() + PRAZO
+        # Chamadas que chegaram antes do anuncio, com a hora em que deixam de esperar por ele.
+        esperando: list[tuple[Chamada, float]] = []
+        while leitura.fim is None:
+            for item in list(esperando):
+                chamada, limite = item
+                if vez.foi_anunciada(chamada):
+                    if not leitura.conferido:
+                        raise CerebroFalhou(ESTRANHO)
+                    esperando.remove(item)
+                    comeco = time.monotonic()
+                    vez.atender(chamada, leitura.antes_da_ferramenta())
+                    fim += time.monotonic() - comeco
+                elif time.monotonic() >= limite:
+                    logger.warning("Uma ferramenta foi pedida sem fazer parte da resposta, e eu recusei")
+                    esperando.remove(item)
+                    vez.recusar(chamada)
+            ate = min([fim, *(limite for _, limite in esperando)])
+            try:
+                item = self._caixa.get(timeout=max(0.0, ate - time.monotonic()))
+            except queue.Empty:
+                if time.monotonic() >= fim:
+                    raise CerebroFalhou(DEMORA) from None
+                continue
             if item is None:
                 raise CerebroFalhou(CAIU)
             if isinstance(item, Chamada):
-                if not leitura.conferido:
-                    raise CerebroFalhou(ESTRANHO)
-                comeco = time.monotonic()
-                porta.atender(item, leitura.antes_da_ferramenta())
-                fim += time.monotonic() - comeco
+                esperando.append((item, time.monotonic() + ESPERA_DO_ANUNCIO))
             else:
                 leitura.ler(item)
-        return leitura
-    finally:
-        programa.encerrar()
 
 
-def _anotar_tempos(comeco: float, fim: dict, ferramentas: int) -> None:
+def _em_uma_linha(pedido: dict) -> str:
+    # O Claude Code troca "@caminho" pelo conteudo do arquivo, sem passar pela porta: um texto da conversa poderia
+    # levar assim qualquer arquivo, ate da pasta Pessoal. `client_composed` desliga isso, e sem "@" nem ha o que trocar.
+    texto = json.dumps(pedido, ensure_ascii=False).replace("@", "\\u0040")
+    mensagem = {"role": "user", "content": texto}
+    return json.dumps({"type": "user", "message": mensagem, "parent_tool_use_id": None, "client_composed": True})
+
+
+def _somar_uso(uso: object) -> int:
+    uso = uso if isinstance(uso, dict) else {}
+    return sum(uso.get(nome) or 0 for nome in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"))
+
+
+def _tamanho_da_conversa(fim: dict) -> int:
+    """O que o modelo leu na ultima ida, em tokens."""
+    uso = fim.get("usage") if isinstance(fim.get("usage"), dict) else {}
+    idas = uso.get("iterations")
+    return _somar_uso(idas[-1] if isinstance(idas, list) and idas else uso)
+
+
+def _anotar_tempos(comeco: float, fim: dict, ferramentas: int, ja_aberto: bool) -> None:
     """So numeros, para medir a demora e o gasto: nada da conversa."""
     uso = fim.get("usage") if isinstance(fim.get("usage"), dict) else {}
-    entrada = sum(uso.get(f"{nome}input_tokens") or 0 for nome in ("", "cache_creation_", "cache_read_"))
     logger.info(
-        "Claude: %.1f s no total | primeira palavra em %s ms | %d ferramentas | tokens entrada=%s saida=%s",
-        time.monotonic() - comeco, fim.get("ttft_ms"), ferramentas, entrada, uso.get("output_tokens"),
+        "Claude: %.1f s no total | ja aberto=%s | primeira palavra em %s ms | %d ferramentas | tokens entrada=%s saida=%s",
+        time.monotonic() - comeco, ja_aberto, fim.get("ttft_ms"), ferramentas, _somar_uso(uso), uso.get("output_tokens"),
     )  # fmt: skip
 
 
+# --- O unico programa aberto ---
+
 _vez = threading.Lock()
+_aberto: _Aberto | None = None
+# O aplicativo esta fechando: nada mais abre.
+_acabou = False
+
+
+def _instruir(ferramentas: list[Callable]) -> str:
+    """Tudo o que vale para a conversa inteira; o que muda a cada mensagem vai com ela (ver perguntar)."""
+    base = "\n\n".join([llm.INSTRUCAO_SISTEMA_PADRAO, *([llm.INSTRUCAO_MUDANCAS] if ferramentas else []), INSTRUCAO])
+    return memoria.instrucao_com_memoria(base, bool(ferramentas))
+
+
+def _assinar(modelo: str, ferramentas: list[Callable], instrucao: str) -> tuple:
+    hoje = datetime.now(memoria.FUSO_BRASILIA).date()
+    return modelo, instrucao, json.dumps(declarar(ferramentas), sort_keys=True), hoje
+
+
+def _fechar() -> None:
+    global _aberto
+    velho, _aberto = _aberto, None
+    if velho:
+        velho.encerrar()
+
+
+def _abrir(modelo: str, ferramentas: list[Callable], instrucao: str, assinatura: tuple) -> _Aberto:
+    global _aberto
+    programa = comando()
+    # So demora na primeira vez: a resposta fica guardada enquanto o programa for o mesmo.
+    agentes_programas.conferir_versao("claude", programa)
+    _aberto = _Aberto(programa, modelo, ferramentas, instrucao, assinatura)
+    if _acabou:
+        _fechar()
+        raise OSError("a KORA esta fechando")
+    _fechar_quando_parar(_aberto)
+    return _aberto
+
+
+def _fechar_quando_parar(aberto: _Aberto) -> None:
+    def conferir() -> None:
+        with _vez:
+            if _aberto is aberto and time.monotonic() - aberto.ultimo_uso >= PARADO:
+                logger.info("Claude: fechado depois de %d s parado", PARADO)
+                _fechar()
+
+    relogio = threading.Timer(PARADO + 0.1, conferir)
+    relogio.daemon = True
+    relogio.start()
+
+
+def preparar(modelo: str, ferramentas: list[Callable]) -> None:
+    """Deixa um programa aberto para a proxima mensagem, sem mandar nada a ele. Demora: use em segundo plano."""
+    instrucao = _instruir(ferramentas)
+    assinatura = _assinar(modelo, ferramentas, instrucao)
+    with _vez:
+        if _aberto and (_aberto.trocar or _aberto.assinatura != assinatura):
+            _fechar()
+        if _aberto is None and not _acabou:
+            _abrir(modelo, ferramentas, instrucao, assinatura)
+
+
+def fechar() -> None:
+    """Espera a resposta em andamento, se houver."""
+    with _vez:
+        _fechar()
+
+
+def acabar() -> None:
+    """O aplicativo esta fechando: encerra ja, mesmo no meio de uma resposta."""
+    global _acabou
+    _acabou = True
+    _fechar()
 
 
 def perguntar(
@@ -305,33 +530,44 @@ def perguntar(
     """Como llm.perguntar, e so dentro de um turno. `so_gemini` pede todas as ferramentas, e aqui elas estao."""
     comeco = time.monotonic()
     llm.uso.registrar_chamada()
-    instrucao = llm._resolver_instrucao(llm.INSTRUCAO_SISTEMA_PADRAO, bool(tools), falada)
-    instrucao = llm._com_contexto(f"{instrucao}\n\n{INSTRUCAO}", contexto)
-    # Em JSON, um texto antigo da conversa nao consegue se passar por uma mensagem nova.
-    entrada = json.dumps({"conversa": historico or [], "mensagem_de_agora": mensagem}, ensure_ascii=False)
+    tools, historico = tools or [], historico or []
+    instrucao = _instruir(tools)
+    assinatura = _assinar(modelo, tools, instrucao)
     if not _vez.acquire(timeout=ESPERA_DA_VEZ):
         raise CerebroFalhou(OCUPADO)
     try:
-        caixa: queue.Queue = queue.Queue()
-        with (
-            tempfile.TemporaryDirectory(prefix="kora-cerebro-", ignore_cleanup_errors=True) as nome,
-            Porta(tools or [], caixa) as porta,
-        ):
-            pasta = Path(nome)
-            programa = comando()
-            agentes_programas.conferir_versao("claude", programa)
-            _escrever_pasta(pasta, instrucao, porta)
-            leitura = _conversar(montar_comando(programa, modelo, pasta), pasta, entrada, porta, caixa)
+        aberto, conversa = _aberto, None
+        if aberto and not aberto.trocar and aberto.assinatura == assinatura and aberto.continua_quieto():
+            conversa = aberto.falta_saber(historico)
+        ja_aberto = conversa is not None
+        if not ja_aberto:
+            _fechar()
+            aberto, conversa = _abrir(modelo, tools, instrucao, assinatura), historico
+        # Em JSON, um texto antigo da conversa nao consegue se passar por uma mensagem nova.
+        pedido = {
+            "agora": llm._data_e_hora(),
+            **({"como_responder": llm.INSTRUCAO_FALADA} if falada else {}),
+            **({"contexto": contexto} if contexto else {}),
+            **({"conversa": conversa} if conversa else {}),
+            "mensagem_de_agora": mensagem,
+        }
+        leitura, vez = aberto.responder(mensagem, pedido, tools, historico)
+        _fechar_quando_parar(aberto)
+        _anotar_tempos(comeco, leitura.fim, len(vez.consultas) // 2, ja_aberto)
+        texto, aviso = leitura.texto.strip(), ""
+        if not texto and not vez.consultas:
+            raise CerebroFalhou(ESTRANHO)
     except (OSError, agentes_programas.AgenteRecusado) as erro:
+        _fechar()
         logger.warning("Nao consegui abrir o Claude (%s)", type(erro).__name__)
         pronto = str(erro) if isinstance(erro, agentes_programas.AgenteRecusado) else ""
         raise CerebroFalhou(NAO_ABRIU, texto=pronto) from erro
+    except BaseException:
+        # Um programa que falhou no meio nao responde a proxima: poderia terminar, atrasado, o que comecou.
+        _fechar()
+        raise
     finally:
         _vez.release()
-    _anotar_tempos(comeco, leitura.fim, len(porta.consultas) // 2)
-    texto, aviso = leitura.texto.strip(), ""
-    if not texto and not porta.consultas:
-        raise CerebroFalhou(ESTRANHO)
     if leitura.fim.get("permission_denials"):
         aviso = "O Claude Code não deixou usar uma das minhas ferramentas nesta resposta. Confira o painel do Segurança."
-    return Resposta(texto, porta.consultas, aviso=aviso)
+    return Resposta(texto, vez.consultas, aviso=aviso)
