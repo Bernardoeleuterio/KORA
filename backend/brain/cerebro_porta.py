@@ -4,6 +4,8 @@ Ela vive junto com o programa, mas so age durante um turno (ver `turno`): fora d
 com a senha certa. Quem executa e sempre a KORA, na propria thread do turno: a trava de confirmacao.py depende disso,
 porque fora de um turno ela deixaria passar. E so executa o que o programa anunciou naquele mesmo turno: uma chamada
 atrasada, de um turno anterior, nao tem anuncio. O programa so recebe o nome, a descricao e o resultado.
+
+Nenhum texto sai daqui com "@" (ver esconder_arroba), e o que volta e desfeito antes de a ferramenta rodar.
 """
 
 import inspect
@@ -34,16 +36,46 @@ MAX_RESULTADO = 200_000
 MAX_NOME = 64
 MAX_CHAMADAS = 25
 MIN_SEGREDO = 8
+# O codigo do "@" em JSON. O modelo entende, e nenhum programa procura arquivos por ele.
+ARROBA = "\\u0040"
 NAO_ATENDE_MAIS = {"error": "Esta resposta ja terminou"}
 NAO_ANUNCIADA = {"error": "Esse pedido nao faz parte desta resposta"}
+
+
+def _trocar(valor: object, de: str, por: str) -> object:
+    if isinstance(valor, str):
+        return valor.replace(de, por)
+    if isinstance(valor, dict):
+        return {_trocar(nome, de, por): _trocar(item, de, por) for nome, item in valor.items()}
+    if isinstance(valor, list):
+        return [_trocar(item, de, por) for item in valor]
+    return valor
+
+
+def esconder_arroba(valor: object) -> object:
+    """Para tudo o que vai ao programa: o Claude Code troca "@caminho" pelo conteudo do arquivo, sem passar pela porta.
+
+    Um texto da conversa, da memoria ou de uma nota poderia levar assim qualquer arquivo, ate da pasta Pessoal. A
+    documentacao so fala da troca nas mensagens; aqui vale para todos os textos, para nao depender disso.
+    """
+    return _trocar(valor, "@", ARROBA)
+
+
+def mostrar_arroba(valor: object) -> object:
+    """Para tudo o que volta: se o modelo copiar o codigo, o e-mail e salvo e mostrado com "@"."""
+    return _trocar(valor, ARROBA, "@")
 
 
 @dataclass
 class Chamada:
     nome: str
+    # Como vieram, para comparar com o anuncio; quem executa usa `para_usar`.
     argumentos: object
     retorno: dict = field(default_factory=lambda: dict(NAO_ATENDE_MAIS))
     pronta: threading.Event = field(default_factory=threading.Event)
+
+    def __post_init__(self) -> None:
+        self.para_usar = mostrar_arroba(self.argumentos)
 
 
 def _sem_segredos(texto: str) -> str:
@@ -74,8 +106,8 @@ def declarar(ferramentas: list[Callable]) -> list[dict]:
     return [
         {
             "name": funcao["name"],
-            "description": funcao["description"] or "",
-            "inputSchema": funcao["parameters"],
+            "description": esconder_arroba(funcao["description"] or ""),
+            "inputSchema": esconder_arroba(funcao["parameters"]),
             # Sem isto, o Claude Code guardaria em arquivo um resultado maior que 50 mil letras.
             "_meta": {"anthropic/maxResultSizeChars": MAX_RESULTADO},
         }
@@ -107,7 +139,7 @@ class Vez:
         chamada.retorno = self._executar(chamada)
         # So as que existem viram historico: o nome vem do programa.
         if chamada.nome in self._por_nome:
-            argumentos = chamada.argumentos if isinstance(chamada.argumentos, dict) else {}
+            argumentos = chamada.para_usar if isinstance(chamada.para_usar, dict) else {}
             pedido = types.Part(function_call=types.FunctionCall(name=chamada.nome, args=argumentos))
             volta = types.Part(function_response=types.FunctionResponse(name=chamada.nome, response=chamada.retorno))
             antes = [types.Part(text=texto_antes)] if texto_antes else []
@@ -135,7 +167,7 @@ class Vez:
         if len(self.feitas) > MAX_CHAMADAS:
             return {"error": "Ferramentas demais em uma resposta so: responda com o que ja tem"}
         try:
-            return {"result": ferramenta(**_conferir(ferramenta, chamada.argumentos))}
+            return {"result": ferramenta(**_conferir(ferramenta, chamada.para_usar))}
         except Exception as erro:
             logger.warning("A ferramenta %s deu erro (%s)", chamada.nome, type(erro).__name__)
             return {"error": str(erro)}
@@ -225,7 +257,7 @@ class Porta:
             resultado = {"tools": self.declaracoes}
         elif metodo == "tools/call":
             retorno = self._pedir(pedido["id"], parametros.get("name"), parametros.get("arguments") or {})
-            texto = _sem_segredos(json.dumps(retorno, ensure_ascii=False, default=str))
+            texto = esconder_arroba(_sem_segredos(json.dumps(retorno, ensure_ascii=False, default=str)))
             if len(texto) > MAX_RESULTADO:
                 retorno = {"error": "Resultado grande demais. Peca uma parte menor, com ler_secao_da_nota, por exemplo"}
                 texto = json.dumps(retorno)

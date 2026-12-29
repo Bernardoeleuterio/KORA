@@ -25,7 +25,8 @@ def ler_roteiro():
 
 ROTEIRO = ler_roteiro()
 ARGS = sys.argv[2:]
-DIARIO = {"args": ARGS, "ambiente": dict(os.environ), "pasta": os.getcwd(), "pid": os.getpid(), "resultados": [], "mensagens": []}
+DIARIO = {"args": ARGS, "ambiente": dict(os.environ), "pasta": os.getcwd(), "pid": os.getpid()}
+DIARIO |= {"resultados": [], "crus": [], "mensagens": []}
 
 
 def valor(opcao):
@@ -73,6 +74,7 @@ nomes = [f"mcp__kora__{ferramenta['name']}" for ferramenta in DIARIO["ferramenta
 
 def chamar(passo, nome, repetir=False):
     volta = pedir("tools/call", {"name": nome, "arguments": passo["args"]}, repetir=repetir)["result"]
+    DIARIO["crus"].append(volta["content"][0]["text"])
     DIARIO["resultados"].append(json.loads(volta["content"][0]["text"]))
     anotar()
 

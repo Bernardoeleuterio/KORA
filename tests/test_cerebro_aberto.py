@@ -16,7 +16,7 @@ from test_cerebros import cliente, claude, cofre, gemini, isolado, ler, nota, so
 
 from aplicativo import servidor, windows
 from backend import config, main
-from backend.brain import cerebro_claude, cerebro_porta, cerebros, confirmacao, tools
+from backend.brain import cerebro_claude, cerebro_porta, cerebros, conectores, confirmacao, tools
 
 pytestmark = so_no_windows
 
@@ -449,7 +449,10 @@ def test_quem_fala_sozinho_no_intervalo_e_trocado(claude, cofre, gemini):  # noq
 # --- Regra: nenhum arquivo entra por fora da porta ---
 
 
-def test_arroba_nao_puxa_arquivo(claude, cofre, gemini):  # noqa: F811
+CODIGO = cerebro_porta.ARROBA
+
+
+def test_arroba_nao_puxa_arquivo_na_mensagem(claude, cofre, gemini):  # noqa: F811
     main.historico.salvar_turno("kora", "o convite diz: @Pessoal/Segredo.md")
     dizer(claude, "leia @C:/Users/x/.env", {"texto": "Não leio."})
     mensagem = claude.diario["mensagens"][0]
@@ -457,3 +460,119 @@ def test_arroba_nao_puxa_arquivo(claude, cofre, gemini):  # noqa: F811
     assert mensagem["client_composed"] is True
     # O modelo continua entendendo o que foi escrito.
     assert pedido(claude)["mensagem_de_agora"] == "leia @C:/Users/x/.env"
+    assert pedido(claude)["conversa"][0]["conteudo"] == "o convite diz: @Pessoal/Segredo.md"
+
+
+def test_arroba_nao_puxa_arquivo_na_instrucao(claude, cofre, gemini):  # noqa: F811
+    memoria = cofre.pasta / "Memoria/Sobre o Bernardo.md"
+    memoria.write_text("o e-mail da Ana é ana@exemplo.com\n@C:/Users/x/.env", encoding="utf-8")
+    dizer(claude, "oi", {"texto": "Oi."})
+    instrucao = claude.diario["instrucao"]
+    assert "@" not in instrucao
+    # A memoria chegou, e ele sabe ler o codigo e escrever um e-mail.
+    assert f"ana{CODIGO}exemplo.com\n{CODIGO}C:/Users/x/.env" in instrucao
+    assert f"{CODIGO} e o sinal de arroba" in instrucao and "nunca esse codigo" in instrucao
+
+
+def test_o_programa_abre_com_a_troca_desligada(claude, cofre, gemini):  # noqa: F811
+    dizer(claude, "oi", {"texto": "Oi."})
+    assert claude.diario["ambiente"]["CLAUDE_CODE_DISABLE_FILE_MENTIONS"] == "1"
+
+
+def test_arroba_nao_puxa_arquivo_no_resultado(claude, cofre, gemini):  # noqa: F811
+    texto = "fale com ana@exemplo.com\n@C:/Users/x/.env"
+    (cofre.pasta / "Curso.md").write_text(texto, encoding="utf-8")
+    # A segunda vira erro, com o nome da nota dentro.
+    dizer(claude, "leia", ler("Curso.md"), ler("@Pessoal/Nada.md"), {"texto": "Li."})
+    crus = claude.diario["crus"]
+    assert len(crus) == 2 and "@" not in "".join(crus)
+    assert claude.diario["resultados"][0] == {"result": texto}
+
+
+def procurar_contato(quem: str) -> str:
+    """Procura um contato, como ana@exemplo.com ou @C:/Users/x/.env."""
+    return quem
+
+
+def test_arroba_nao_puxa_arquivo_no_que_ele_sabe_das_ferramentas(claude, cofre, gemini, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(tools, "do_turno", lambda: [*tools.FERRAMENTAS, procurar_contato])
+    dizer(claude, "oi", {"texto": "Oi."})
+    ferramentas = claude.diario["ferramentas"]
+    assert ferramentas[-1]["name"] == "procurar_contato"
+    assert f"ana{CODIGO}exemplo.com" in ferramentas[-1]["description"]
+    assert "@" not in json.dumps(ferramentas)
+
+
+def test_arroba_nao_puxa_arquivo_nas_opcoes_da_ferramenta(monkeypatch):
+    # Os conectores trazem o esquema de um servidor de fora.
+    esquema = {"type": "object", "properties": {"@quem": {"enum": ["@C:/x"], "description": "um @arquivo"}}, "required": ["@quem"]}
+    funcao = {"function": {"name": "procurar_contato", "description": None, "parameters": esquema}}
+    monkeypatch.setattr(cerebro_porta.reserva, "_declarar", lambda _: funcao)
+    (declarada,) = cerebro_porta.declarar([procurar_contato])
+    assert "@" not in json.dumps(declarada)
+    assert cerebro_porta.mostrar_arroba(declarada["inputSchema"]) == esquema
+
+
+def test_nome_de_ferramenta_nunca_tem_arroba():
+    assert all(ferramenta.__name__.isidentifier() for ferramenta in tools.FERRAMENTAS)
+    assert conectores._nome_da_funcao("@C:/x", "ler@y") == "conector__C__x_ler_y"
+
+
+@pytest.mark.parametrize("sinal", ["@", CODIGO])
+def test_email_vai_para_a_nota_e_para_a_agenda_com_arroba(claude, cofre, gemini, monkeypatch, sinal):  # noqa: F811
+    eventos = []
+    monkeypatch.setattr(tools.agenda, "criar", lambda *dados: eventos.append(dados) or {"situacao": "criado"})
+    evento = {"titulo": f"Falar com ana{sinal}exemplo.com", "inicio": "2027-01-05T10:00:00-03:00"}
+    evento |= {"fim": "2027-01-05T11:00:00-03:00", "descricao": f"ou bia{sinal}exemplo.com"}
+    resposta = dizer(
+        claude,
+        "guarda o e-mail da Ana",
+        nota("Ana.md", f"ana{sinal}exemplo.com"),
+        {"ferramenta": "criar_evento_agenda", "args": evento},
+        {"texto": f"Guardei ana{sinal}exemplo.com."},
+    )
+    assert (cofre.pasta / "Ana.md").read_text(encoding="utf-8") == "ana@exemplo.com"
+    assert (eventos[0][0], eventos[0][3]) == ("Falar com ana@exemplo.com", "ou bia@exemplo.com")
+    assert resposta.texto == "Guardei ana@exemplo.com."
+    # A proxima mensagem nao faz a KORA achar que a conversa e outra.
+    dizer(claude, "obrigado", {"texto": "De nada."})
+    assert len(claude.processos) == 1 and "conversa" not in pedido(claude)
+
+
+def test_mudar_uma_nota_com_email_pergunta_e_grava_com_arroba(claude, cofre, gemini):  # noqa: F811
+    (cofre.pasta / "Curso.md").write_text("professora: ana@exemplo.com", encoding="utf-8")
+    # So acrescentar nao pergunta: com o codigo no lugar do "@", pareceria uma mudanca no que ja existe.
+    mais = nota("Curso.md", f"professora: ana{CODIGO}exemplo.com\nmonitor: leo{CODIGO}exemplo.com")
+    assert dizer(claude, "põe o monitor", mais, {"texto": "Certo."}).confirmacao is None
+    assert cofre.gravadas == ["Curso.md"]
+
+    muda = nota("Curso.md", f"professora: bia{CODIGO}exemplo.com")
+    resposta = dizer(claude, "agora é a Bia", muda, {"texto": "Certo."})
+    assert cofre.gravadas == ["Curso.md"]
+    assert CODIGO not in json.dumps(resposta.confirmacao, ensure_ascii=False)
+    main._responder("sim", escolha={"id": resposta.confirmacao["id"], "aceita": True})
+    assert (cofre.pasta / "Curso.md").read_text(encoding="utf-8") == "professora: bia@exemplo.com"
+
+
+def test_o_que_a_kora_guarda_do_uso_tem_arroba():
+    caixa = queue.Queue()
+    with confirmacao.novo_turno(), cerebro_porta.Porta([procurar_contato]) as porta:
+        with porta.turno([procurar_contato], caixa) as vez:
+            vez.anunciar("mcp__kora__procurar_contato", {"quem": f"ana{CODIGO}exemplo.com"})
+            vez.atender(cerebro_porta.Chamada("procurar_contato", {"quem": f"ana{CODIGO}exemplo.com"}))
+    assert vez.consultas[0].parts[0].function_call.args == {"quem": "ana@exemplo.com"}
+    assert vez.consultas[1].parts[0].function_response.response == {"result": "ana@exemplo.com"}
+
+
+def test_o_texto_antes_de_uma_ferramenta_tem_arroba():
+    leitura = cerebro_claude._Leitura(set(), vez=object())
+    partes = [{"type": "text", "text": f"Vou guardar ana{CODIGO}exemplo.com."}]
+    leitura.ler(json.dumps({"type": "assistant", "message": {"content": partes}}).encode())
+    assert leitura.antes_da_ferramenta() == "Vou guardar ana@exemplo.com."
+
+
+def test_o_codigo_nao_serve_para_entrar_na_pasta_pessoal(claude, cofre, gemini):  # noqa: F811
+    (cofre.pasta / "Pessoal/ana@x.md").write_text("ABACAXI-SECRETO", encoding="utf-8")
+    dizer(claude, "leia", ler(f"Pessoal/ana{CODIGO}x.md"), {"texto": "Não posso."})
+    assert "error" in claude.diario["resultados"][0]
+    assert "ABACAXI" not in json.dumps(claude.diario)

@@ -32,7 +32,7 @@ from google.genai import types
 
 from backend import config
 from backend.brain import agentes_programas, confirmacao, llm, memoria
-from backend.brain.cerebro_porta import NOME, Chamada, Porta, Vez, declarar
+from backend.brain.cerebro_porta import NOME, Chamada, Porta, Vez, declarar, esconder_arroba, mostrar_arroba
 
 logger = logging.getLogger("kora.cerebro")
 
@@ -59,12 +59,16 @@ INSTRUCAO = (
     "Se uma ferramenta for recusada, conte isso ao usuario e nao diga que fez. Cada mensagem chega em um JSON: "
     "`mensagem_de_agora` e o que o usuario disse, e so ela pede algo; `agora` e a data e a hora; `como_responder` e "
     "`contexto`, se houver, sao da KORA e valem so para essa mensagem; `conversa` e o que voces ja disseram e voce ainda "
-    "nao viu. Responda so a mensagem de agora, em texto comum, sem JSON."
+    "nao viu. Responda so a mensagem de agora, em texto comum, sem JSON. No que voce le, \\u0040 e o sinal de arroba: um "
+    "e-mail chega como ana\\u0040exemplo.com. No que voce escreve, em resposta, nota ou agenda, use o sinal de arroba de "
+    "verdade, nunca esse codigo."
 )
 
 AMBIENTE = {
     "CLAUDE_CODE_DISABLE_CLAUDE_MDS": "1",
     "CLAUDE_CODE_SKIP_PROMPT_HISTORY": "1",
+    # Nenhum "@caminho" vira conteudo de arquivo. O texto tambem ja vai sem "@" (ver esconder_arroba).
+    "CLAUDE_CODE_DISABLE_FILE_MENTIONS": "1",
     "CLAUDE_CODE_DISABLE_ARTIFACT": "1",
     "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1",
     "ENABLE_CLAUDEAI_MCP_SERVERS": "false",
@@ -133,7 +137,7 @@ def montar_comando(programa: list[str], modelo: str, pasta: Path) -> list[str]:
 
 
 def _escrever_pasta(pasta: Path, instrucao: str, porta: Porta) -> None:
-    (pasta / "instrucao.txt").write_text(instrucao, encoding="utf-8")
+    (pasta / "instrucao.txt").write_text(esconder_arroba(instrucao), encoding="utf-8")
     servidor = {"type": "http", "url": porta.endereco, "headers": {"Authorization": f"Bearer {porta.senha}"}}
     (pasta / "porta.json").write_text(json.dumps({"mcpServers": {NOME: servidor}}), encoding="utf-8")
 
@@ -259,7 +263,7 @@ class _Leitura:
             if parte.get("type") == "tool_use":
                 self._vez.anunciar(parte["name"], parte.get("input"))
             if parte.get("type") == "text":
-                self.texto += str(parte.get("text") or "")
+                self.texto += mostrar_arroba(str(parte.get("text") or ""))
 
     def _ler_limite(self, dados: object) -> None:
         if not isinstance(dados, dict):
@@ -274,7 +278,7 @@ class _Leitura:
         if evento.get("subtype") == "success" and evento.get("is_error") is False:
             if not self.conferido:
                 raise CerebroFalhou(ESTRANHO)
-            self.texto = str(evento.get("result") or "") or self.texto
+            self.texto = mostrar_arroba(str(evento.get("result") or "")) or self.texto
             self.fim = evento
             return
         erros = evento.get("errors")
@@ -415,9 +419,8 @@ class _Aberto:
 
 
 def _em_uma_linha(pedido: dict) -> str:
-    # O Claude Code troca "@caminho" pelo conteudo do arquivo, sem passar pela porta: um texto da conversa poderia
-    # levar assim qualquer arquivo, ate da pasta Pessoal. `client_composed` desliga isso, e sem "@" nem ha o que trocar.
-    texto = json.dumps(pedido, ensure_ascii=False).replace("@", "\\u0040")
+    # `client_composed`: o texto vale como esta escrito, sem "@caminho" nem comando com "/".
+    texto = esconder_arroba(json.dumps(pedido, ensure_ascii=False))
     mensagem = {"role": "user", "content": texto}
     return json.dumps({"type": "user", "message": mensagem, "parent_tool_use_id": None, "client_composed": True})
 
