@@ -45,8 +45,17 @@ def projetos_ligados() -> bool:
     return config.KORA_PROJETOS and _neste_windows()
 
 
+# So o aplicativo do computador muda isto (ver aplicativo/servidor.py): o site e o servidor comum nunca.
+no_aplicativo = False
+
+
+def cerebro_ligado() -> bool:
+    """Se da para escolher quem pensa pela KORA (ver cerebros.py)."""
+    return no_aplicativo and _neste_windows()
+
+
 def so_neste_pc() -> bool:
-    return ligado() or agentes_ligados() or projetos_ligados()
+    return ligado() or agentes_ligados() or projetos_ligados() or cerebro_ligado()
 
 
 # --- Quem pode falar com o servidor ---

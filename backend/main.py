@@ -20,6 +20,7 @@ from backend.brain import (
     agentes,
     briefing,
     busca_semantica,
+    cerebros,
     conectores,
     confirmacao,
     historico,
@@ -105,10 +106,10 @@ class Resposta(BaseModel):
     fontes: list[dict] = []
 
 
-def _perguntar_ao_gemini(
+def _perguntar_ao_cerebro(
     mensagem: str, desconfiar: bool, foto_nova: imagem.Foto | None, falada: bool
 ) -> Resposta:
-    """Pergunta ao Gemini com as ferramentas e o historico recente."""
+    """Pergunta a quem pensa pela KORA agora (ver cerebros.py), com as ferramentas e o historico recente."""
     foto = foto_nova or imagem.recente()
     extras = {"foto": foto} if foto else {}
     if falada:
@@ -133,23 +134,24 @@ def _perguntar_ao_gemini(
     # O mesmo vale para uma pesquisa na web ou o resultado de um agente que ainda esta no historico.
     desconfiar = desconfiar or foto is not None or pesquisa.no_historico(turnos_anteriores)
     desconfiar = desconfiar or agentes.no_historico(turnos_anteriores)
+    vez = cerebros.da_vez()
     with confirmacao.novo_turno(desconfiar, em_etapas=etapas is not None) as turno:
         turno.falada = falada
         turno.leu_dados = bool(do_assunto)
         try:
-            resposta = llm.perguntar(mensagem, tools=tools.do_turno(), historico=turnos_anteriores, **extras)
+            resposta = vez.perguntar(mensagem, tools=tools.do_turno(), historico=turnos_anteriores, **extras)
         except Exception as erro:
             # Os modelos sumiram depois de montar um pedido: ainda da para mostra-lo e perguntar.
             so_falta_o_sim = bool(turno.acoes) and isinstance(erro, llm.NenhumModeloRespondeu)
             if not _acoes_feitas(turno) and not so_falta_o_sim and turno.pesquisa is None:
                 if turno.alterou:
-                    raise RuntimeError(ERRO_NO_MEIO) from erro
+                    raise RuntimeError(_juntar(vez.aviso, ERRO_NO_MEIO)) from erro
                 raise
-            logger.warning("O Gemini falhou no meio do turno (%s)", type(erro).__name__)
+            logger.warning("O %s falhou no meio do turno (%s)", vez.nome, type(erro).__name__)
             resposta = None
     if resposta is None or (_acoes_feitas(turno) and getattr(resposta, "sem_ferramentas", False)):
         # O fallback nao sabe o que ja foi feito e poderia negar: o usuario pediria de novo.
-        return _contar_o_que_foi_feito(turno)
+        return _contar_o_que_foi_feito(turno, vez)
     if foto_nova:
         # So depois da resposta: uma foto que o Gemini recusa nao pode estragar as proximas mensagens.
         imagem.lembrar(foto_nova)
@@ -187,7 +189,7 @@ def _perguntar_ao_gemini(
         # O Gemini pode terminar sem texto depois de usar ferramentas.
         texto=texto or RESPOSTA_VAZIA,
         acoes=feitas + [acoes.lembrou(lembrete.texto) for lembrete in lembrados],
-        aviso=aviso or (turno.pesquisa.aviso if turno.pesquisa else None),
+        aviso=_juntar(vez.aviso, aviso or (turno.pesquisa.aviso if turno.pesquisa else None)),
         **_da_pesquisa(turno.pesquisa),
         confirmacao=pedido.para_tela() if pedido else None,
         opcoes={"itens": itens, "de_terceiros": turno.tem_texto_de_terceiros} if itens else None,
@@ -222,17 +224,21 @@ def _depois_da_pesquisa(turno: confirmacao.Turno, texto: str | None) -> str:
     return "\n\n---\n\n".join(filter(None, [turno.pesquisa.texto, texto]))
 
 
+def _juntar(*avisos: str | None) -> str | None:
+    return " ".join(filter(None, avisos)) or None
+
+
 def _acoes_feitas(turno: confirmacao.Turno) -> list[dict]:
     return [acao for feita in turno.feitas for acao in acoes.descrever(*feita)]
 
 
-def _contar_o_que_foi_feito(turno: confirmacao.Turno) -> Resposta:
+def _contar_o_que_foi_feito(turno: confirmacao.Turno, vez: cerebros.Vez) -> Resposta:
     feitas = _acoes_feitas(turno)
     resumo = "; ".join(acao["texto"][0].lower() + acao["texto"][1:] for acao in feitas)
     # Sem nada feito, so ha um pedido esperando o "sim": a pergunta dele basta.
     texto = ""
     if feitas:
-        texto = f"Isto já foi feito: {resumo}. O Gemini parou antes de eu terminar a resposta, mas não precisa pedir de novo."
+        texto = f"Isto já foi feito: {resumo}. O {vez.nome} parou antes de eu terminar a resposta, mas não precisa pedir de novo."
     if turno.pesquisa:
         texto = _depois_da_pesquisa(turno, texto)
         feitas = feitas + acoes.descrever(tools.pesquisar_na_web.__name__, {}, None)
@@ -240,7 +246,7 @@ def _contar_o_que_foi_feito(turno: confirmacao.Turno) -> Resposta:
     return Resposta(
         texto=pedido.perguntar_depois_de(texto) if pedido else texto,
         acoes=feitas,
-        aviso=turno.pesquisa.aviso if turno.pesquisa else None,
+        aviso=_juntar(vez.aviso, turno.pesquisa.aviso if turno.pesquisa else None),
         **_da_pesquisa(turno.pesquisa),
         confirmacao=pedido.para_tela() if pedido else None,
     )
@@ -309,7 +315,7 @@ def _responder(
     elif guardar:
         resposta = _guardar_resumo()
     else:
-        resposta = _perguntar_ao_gemini(mensagem, decisao.desconfiar, foto, falada)
+        resposta = _perguntar_ao_cerebro(mensagem, decisao.desconfiar, foto, falada)
     historico.salvar_turno("usuario", registro)
     marca = f"{pesquisa.MARCA_HISTORICO}\n" if resposta.fontes else ""
     historico.salvar_turno("kora", f"{marca}{resposta.texto}")
@@ -625,6 +631,7 @@ async def chat_websocket(websocket: WebSocket, token: str | None = Query(default
 
 
 app.include_router(agentes.rotas, dependencies=[Depends(exigir_token_http)])
+app.include_router(cerebros.rotas, dependencies=[Depends(exigir_token_http)])
 
 
 @app.get("/sw.js", include_in_schema=False)

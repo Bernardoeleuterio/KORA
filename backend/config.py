@@ -112,6 +112,13 @@ KORA_AGENTES_COPIAS = os.getenv("KORA_AGENTES_COPIAS", "").strip()
 # Levar um projeto de um computador para o outro pelo GitHub, nas pastas de KORA_AGENTES_PASTAS (ver brain/projetos.py).
 KORA_PROJETOS = os.getenv("KORA_PROJETOS", "nao").strip().lower() == "sim"
 
+# O cerebro escolhido no aplicativo do computador (ver brain/cerebros.py): fica so neste PC, fora do projeto.
+KORA_CEREBRO_ARQUIVO = os.getenv("KORA_CEREBRO_ARQUIVO", "").strip() or os.path.join(
+    os.getenv("LOCALAPPDATA") or os.path.expanduser("~"), "KORA", "cerebro.json"
+)
+# Libera o Claude no seletor do aplicativo. Cada mensagem gasta o limite do plano do dono.
+KORA_CEREBRO_CLAUDE = os.getenv("KORA_CEREBRO_CLAUDE", "nao").strip().lower() == "sim"
+
 # Conectores MCP (ver brain/conectores.py), em JSON: na variavel (site) ou no arquivo, que o git
 # ignora (PC). Sem nenhum dos dois, desligado.
 KORA_CONECTORES = os.getenv("KORA_CONECTORES", "").strip()

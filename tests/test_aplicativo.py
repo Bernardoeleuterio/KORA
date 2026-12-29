@@ -121,9 +121,9 @@ def test_websocket_de_outro_site_e_recusado():
     assert enviados == [{"type": "websocket.close", "code": 1008}]
 
 
-def test_so_o_aplicativo_poe_o_escritorio_na_tela():
+def test_so_o_aplicativo_poe_o_escritorio_e_o_cerebro_na_tela():
     original = (servidor.main.DIRETORIO_FRONTEND / "index.html").read_text(encoding="utf-8")
-    cliente = TestClient(servidor.ComEscritorio(servidor.main.app))
+    cliente = TestClient(servidor.ComPartesDoAplicativo(servidor.main.app))
     for endereco in ("/", "/index.html"):
         pagina = cliente.get(endereco)
         # Uma pagina so pode aparecer dentro da KORA, e nenhuma outra regra muda.
@@ -131,12 +131,13 @@ def test_so_o_aplicativo_poe_o_escritorio_na_tela():
         assert pagina.headers["cache-control"] == "no-cache"
         linhas = pagina.text.splitlines()
         a_mais = [linha for linha in linhas if "/aplicativo/" in linha]
-        assert len(a_mais) == 2
+        assert len(a_mais) == 4
         assert [linha for linha in linhas if linha not in a_mais] == original.splitlines()
-    for nome, tipo in (("js", "text/javascript"), ("css", "text/css")):
-        arquivo = cliente.get(f"/aplicativo/escritorio.{nome}")
-        assert arquivo.status_code == 200
-        assert arquivo.headers["content-type"].startswith(tipo)
+    for parte in ("escritorio", "cerebro"):
+        for nome, tipo in (("js", "text/javascript"), ("css", "text/css")):
+            arquivo = cliente.get(f"/aplicativo/{parte}.{nome}")
+            assert arquivo.status_code == 200
+            assert arquivo.headers["content-type"].startswith(tipo)
     assert f'ENDERECO = "{servidor.ESCRITORIO}"' in cliente.get("/aplicativo/escritorio.js").text
     assert "content-security-policy" not in cliente.get("/js/app.js").headers
     assert cliente.get("/aplicativo/servidor.py").status_code == 404
