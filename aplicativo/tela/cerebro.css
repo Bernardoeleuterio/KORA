@@ -1,0 +1,44 @@
+/* Quem pensa pela KORA: o botao no topo e a lista que ele abre */
+.cerebro { position: relative; z-index: 4; min-width: 0; }
+.cerebro-botao { display: flex; align-items: center; gap: 6px; max-width: 100%; min-height: 40px; padding: 0 8px 0 14px; border: 1px solid var(--linha); border-radius: var(--raio); font-size: 14px; white-space: nowrap; }
+.cerebro-botao:hover, .cerebro-botao[aria-expanded="true"] { border-color: var(--cor); background: var(--painel); }
+.cerebro-botao.de-lado { color: var(--aviso); }
+.cerebro-atual { overflow: hidden; text-overflow: ellipsis; }
+.cerebro-botao span:last-child, .cerebro-seta, .cerebro-certo { display: grid; flex: none; }
+.cerebro-botao .icone, .cerebro-painel .icone { width: 18px; height: 18px; }
+
+.cerebro-painel { position: absolute; inset: calc(100% + 8px) auto auto 0; width: 344px; max-height: calc(100dvh - 90px); padding: 16px 8px 14px; overflow-y: auto; border: 1px solid var(--linha); border-radius: var(--raio); background: var(--fundo); color: var(--texto); box-shadow: 0 18px 40px #0009; }
+.cerebro-painel h2 { margin: 0 10px 8px; font-size: 15px; font-weight: 600; }
+.cerebro-lista { display: flex; flex-direction: column; }
+.cerebro-item, .cerebro-modelo { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 8px 10px; border-radius: 8px; text-align: left; }
+.cerebro-painel :is(.cerebro-item, .cerebro-modelo):hover { background: var(--painel); }
+.cerebro-painel :focus-visible { outline-offset: -2px; }
+.cerebro-textos { flex: 1; min-width: 0; }
+.cerebro-textos strong { display: block; font-size: 15px; font-weight: 500; }
+.cerebro-textos small { display: block; font-size: 14px; line-height: 1.4; color: var(--apagado); }
+.cerebro-certo { color: var(--realce); }
+.cerebro-seta { color: var(--apagado); transition: rotate .2s; }
+[aria-expanded="true"] > .cerebro-seta { rotate: 180deg; }
+.cerebro-modelos { margin: 0 0 6px 18px; padding-left: 8px; border-left: 1px solid var(--linha); }
+/* Apagado, mas com o motivo legivel */
+.fora strong, .cerebro-modelo[aria-disabled="true"] { color: color-mix(in oklab, var(--apagado) 72%, var(--fundo)); }
+.cerebro-painel [aria-disabled="true"] { cursor: not-allowed; }
+.cerebro-painel [aria-disabled="true"]:hover { background: none; }
+.cerebro-item.de-lado small { color: var(--aviso); }
+.cerebro-nota { margin: 8px 10px 0; padding-top: 12px; border-top: 1px solid var(--linha); font-size: 14px; line-height: 1.4; color: var(--apagado); }
+
+.cerebro-aviso { margin: 0 10px 10px; font-size: 15px; line-height: 1.5; }
+.cerebro-botoes { display: flex; gap: 10px; margin: 16px 10px 2px; }
+.cerebro-botoes .hud-botao { flex: 1; }
+.cerebro-botoes .cerebro-usar { background: var(--cor); color: #140606; font-weight: 600; }
+.cerebro-erro { margin: 10px 10px 0; font-size: 14px; color: var(--aviso); }
+.cerebro-erro:empty { display: none; }
+
+@media (max-width: 959px) {
+    .cerebro-botao { min-height: 44px; }
+    /* Na janela estreita, preso as bordas dela e nao ao botao */
+    .cerebro-painel { position: fixed; inset: 70px 12px auto; width: auto; max-width: 420px; }
+}
+@media (prefers-reduced-motion: reduce) {
+    .cerebro-seta { transition: none; }
+}

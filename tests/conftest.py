@@ -10,6 +10,7 @@ from backend.brain import (  # noqa: E402
     agenda,
     agentes,
     agentes_programas,
+    cerebros,
     conectores,
     confirmacao,
     google_agenda,
@@ -17,6 +18,7 @@ from backend.brain import (  # noqa: E402
     llm,
     modelos,
     oferta,
+    piloto,
     silencio,
 )
 
@@ -79,6 +81,15 @@ def sem_conectores(monkeypatch):
     monkeypatch.setattr(config, "KORA_CONECTORES", "")
     monkeypatch.setattr(config, "KORA_CONECTORES_ARQUIVO", "")
     monkeypatch.setattr(conectores, "_estados", None)
+
+
+@pytest.fixture(autouse=True)
+def sem_cerebro_escolhido(monkeypatch, tmp_path):
+    """A escolha real do dono nao entra nos testes, nem e mudada por eles."""
+    monkeypatch.setattr(config, "KORA_CEREBRO_ARQUIVO", str(tmp_path / "cerebro.json"))
+    monkeypatch.setattr(config, "KORA_CEREBRO_CLAUDE", False)
+    monkeypatch.setattr(piloto, "no_aplicativo", False)
+    monkeypatch.setattr(cerebros, "_descansos", {})
 
 
 @pytest.fixture(autouse=True)

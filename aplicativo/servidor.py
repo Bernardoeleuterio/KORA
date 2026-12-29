@@ -20,15 +20,19 @@ SEGUNDOS_PARA_ENCERRAR = 3
 # O escritorio 3D, outro programa deste PC (o mesmo endereco esta em tela/escritorio.js).
 ESCRITORIO = "http://127.0.0.1:8050"
 TELA = Path(__file__).parent / "tela"
-DO_ESCRITORIO = {"/aplicativo/escritorio.js": "text/javascript", "/aplicativo/escritorio.css": "text/css"}
+# O que so o aplicativo tem: o escritorio e a escolha do cerebro.
+PARTES = ("escritorio", "cerebro")
+DA_TELA = {
+    f"/aplicativo/{parte}.{fim}": tipo for parte in PARTES for fim, tipo in (("js", "text/javascript"), ("css", "text/css"))
+}
 MARCAS = {
-    "</head>": '    <link rel="stylesheet" href="/aplicativo/escritorio.css" />\n</head>',
-    "</body>": '    <script src="/aplicativo/escritorio.js"></script>\n</body>',
+    "</head>": "".join(f'    <link rel="stylesheet" href="/aplicativo/{parte}.css" />\n' for parte in PARTES) + "</head>",
+    "</body>": "".join(f'    <script src="/aplicativo/{parte}.js"></script>\n' for parte in PARTES) + "</body>",
 }
 
 
-class ComEscritorio:
-    """Poe o botao do escritorio na tela. Fica aqui, e nao em frontend/, para o site nao mudar em nada."""
+class ComPartesDoAplicativo:
+    """Poe na tela o botao do escritorio e a escolha do cerebro. Fica aqui, e nao em frontend/, para o site nao mudar em nada."""
 
     def __init__(self, app):
         self.app = app
@@ -40,15 +44,15 @@ class ComEscritorio:
                 # A unica pagina que pode aparecer dentro da KORA.
                 so_ele = {"Content-Security-Policy": f"frame-src {ESCRITORIO}"}
                 app = HTMLResponse(self._pagina(), headers={**tela_offline.CABECALHOS, **so_ele})
-            elif scope["path"] in DO_ESCRITORIO:
-                tipo = DO_ESCRITORIO[scope["path"]]
+            elif scope["path"] in DA_TELA:
+                tipo = DA_TELA[scope["path"]]
                 app = FileResponse(TELA / Path(scope["path"]).name, media_type=tipo, headers=tela_offline.CABECALHOS)
         await app(scope, receive, send)
 
     def _pagina(self) -> str:
         pagina = (main.DIRETORIO_FRONTEND / "index.html").read_text(encoding="utf-8")
-        for marca, com_escritorio in MARCAS.items():
-            pagina = pagina.replace(marca, com_escritorio)
+        for marca, com_as_partes in MARCAS.items():
+            pagina = pagina.replace(marca, com_as_partes)
         return pagina
 
 
@@ -79,7 +83,8 @@ class SoDaTela:
 
 
 def ligar(porta: int, iniciador: int) -> None:
-    app = SoDaTela(ComEscritorio(main.app), os.environ.pop("KORA_APLICATIVO_MARCA", ""))
+    piloto.no_aplicativo = True
+    app = SoDaTela(ComPartesDoAplicativo(main.app), os.environ.pop("KORA_APLICATIVO_MARCA", ""))
     servidor = uvicorn.Server(
         uvicorn.Config(
             app,
