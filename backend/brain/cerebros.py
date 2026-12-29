@@ -72,7 +72,7 @@ class Gemini:
 class Claude:
     id = "claude"
     nome = "Claude"
-    detalhe = "Usa o seu plano"
+    detalhe = "Usa o seu plano. Quando mexe nas notas, leva alguns segundos a mais"
     empresa = "a Anthropic"
     # Os apelidos do Claude Code: cada um leva sempre ao modelo mais novo daquele nome.
     modelos = (Modelo("sonnet", "Sonnet"), Modelo("opus", "Opus"), Modelo("haiku", "Haiku"))
