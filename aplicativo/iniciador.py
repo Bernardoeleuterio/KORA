@@ -202,6 +202,11 @@ def abrir_janela(porta: int, perfil: Path, chamada: bool = False) -> int:
     raise NaoAbriu("A KORA ligou, mas a janela não abriu. Tente de novo.")
 
 
+def nome_da_trava(perfil: Path) -> str:
+    # Uma trava por pasta: o teste, com outra pasta, nao esbarra no aplicativo em uso.
+    return f"KORA-{hashlib.sha256(str(perfil).lower().encode()).hexdigest()[:16]}"
+
+
 def _reservar_ou_trazer(nome: str, perfil: Path) -> int | None:
     """A trava, se esta e a unica copia. Se nao, traz a janela da outra para a frente e devolve None."""
     limite = time.monotonic() + SEGUNDOS_PARA_LIGAR
@@ -409,8 +414,7 @@ def rodar(pasta: Path = PASTA, sem_janela: bool = False) -> None:
     perfil = pasta / "janela"
     try:
         perfil.mkdir(parents=True, exist_ok=True)
-        # Uma trava por pasta: o teste, com outra pasta, nao esbarra no aplicativo em uso.
-        nome = f"KORA-{hashlib.sha256(str(perfil).lower().encode()).hexdigest()[:16]}"
+        nome = nome_da_trava(perfil)
         if windows.reservar(nome) if sem_janela else _reservar_ou_trazer(nome, perfil):
             Aplicativo(nome, perfil).rodar(com_janela=not sem_janela)
     except NaoAbriu as erro:

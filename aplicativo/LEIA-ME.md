@@ -3,12 +3,22 @@
 Abre a KORA deste computador (não o site) em janela própria. O servidor liga sozinho, só em `127.0.0.1`, e desliga quando a janela fecha, a não ser que você escolha o contrário (veja "Com a janela fechada").
 
 - **Abrir:** `.venv\Scripts\pythonw.exe aplicativo\iniciador.py`, na pasta do projeto.
-- **Criar o atalho** na Área de Trabalho e no Menu Iniciar: `powershell -ExecutionPolicy Bypass -File aplicativo\atalhos.ps1`. Para tirar: o mesmo, com `-Desfazer`.
+- **Instalar, desinstalar e ligar com o Windows:** dois cliques em `Instalar KORA.cmd` (veja "Instalar").
 - **Chamar a janela** de qualquer programa: `Ctrl+Alt+K`. Abrir de novo pelo atalho também só traz a janela.
 - **Avisos do Windows:** ligue o sino no alto da tela, uma vez. Eles chegam quando a resposta ou a tarefa de um agente termina com a janela fora de foco, sem mostrar o conteúdo.
 - **Escritório 3D:** o botão "Escritório", no alto, mostra o escritório na mesma janela; a conversa fica em uma coluna ao lado, para escrever, falar e responder os pedidos sem sair dali. "Conversa ao lado" (ou `Ctrl+B`) recolhe e abre a coluna, e a escolha fica guardada. Em janela com menos de 960 px, aparece um de cada vez. Para voltar à tela cheia: o mesmo botão ou `Esc`. Ele precisa estar ligado à parte (porta 8050): a KORA não o liga sozinha.
 - **Quem pensa pela KORA:** o botão ao lado de "Conectada" troca entre Claude, Antigravity e Gemini, só neste computador e a partir da próxima mensagem. O Claude usa o Claude Code instalado aqui, com o login e o plano do dono, e fica apagado até existir `KORA_CEREBRO_CLAUDE=sim` no `.env`. O Antigravity está em espera. Se o Claude falhar, a KORA avisa e o Gemini responde, sem repetir o que já foi feito. Fotos, resumos, pesquisa na web e busca nas notas continuam com o Gemini. A escolha fica em `%LOCALAPPDATA%\KORA\cerebro.json`.
 - **O Claude aberto:** com o Claude escolhido, o programa dele abre junto com a KORA, sem mandar nada, e fica esperando a próxima mensagem. Fecha sozinho depois de 10 minutos parado, ao trocar de cérebro ou modelo e ao fechar a janela. Depois de ler notas ou agenda, a KORA o troca por um novo, para o que foi lido não ficar na lembrança dele. As ferramentas só funcionam durante uma resposta, e sempre pela KORA.
+
+## Instalar
+
+Dois cliques em `aplicativo\Instalar KORA.cmd` abrem um menu. Ele mostra o plano e só age se você digitar "sim". Não pede administrador e não mexe no registro do Windows. Precisa do Python 3.13 (python.org).
+
+- **Instalar:** cria o ambiente Python em `.venv`, baixa as bibliotecas de `requirements.txt` do pypi.org e põe os atalhos na Área de Trabalho e no Menu Iniciar. O que já existe fica como está.
+- **Só mostrar:** a opção 5, ou `py -3 aplicativo\instalar.py instalar --simular`. `--simular` vale para todas as ações.
+- **Ligar com o Windows:** é outra escolha, desligada. Põe um atalho na pasta Inicializar, que liga a KORA só com o ícone perto do relógio. Sem "Continuar ligada e me avisar" escolhido, ele não faz nada.
+- **Desinstalar:** com a KORA fechada, tira só o que o instalador criou, anotado em `%LOCALAPPDATA%\KORA\instalacao.json`. Ficam a pasta da KORA, o `.env`, as notas, as suas escolhas e a senha guardada na janela.
+- **Atalhos feitos antes do instalador** ficam: tire com `powershell -ExecutionPolicy Bypass -File aplicativo\atalhos.ps1 -Desfazer`.
 
 ## Com a janela fechada
 
@@ -57,3 +67,4 @@ Fechar a janela interrompe a tarefa que um agente estiver fazendo, menos com "Co
 - `servidor.py`: a KORA, recusando pedidos que não vieram da própria tela.
 - `tela/`: os botões, a moldura do escritório, a conversa ao lado dela, a escolha do cérebro e a da janela fechada. Só o aplicativo entrega esses arquivos; o site não os tem.
 - `windows.py`: as chamadas ao Windows.
+- `instalar.py`: o instalador; `atalhos.ps1` cria e tira os atalhos para ele.
