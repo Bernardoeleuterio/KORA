@@ -10,6 +10,7 @@ import http.client
 import json
 import logging
 import re
+import tempfile
 import threading
 import time
 import unicodedata
@@ -289,13 +290,16 @@ def _executar(tarefa: Tarefa, comando: list[str]) -> tuple[str, str]:
     if tarefa.cancelar.is_set():
         return CANCELADA, ""
     nova = str(uuid.uuid4()) if tarefa.agente == "claude" and not tarefa.conversa else None
-    args, entrada = agentes_programas.montar_comando(
-        tarefa.agente, comando, _instrucao(tarefa), tarefa.editar, tarefa.conversa, nova
-    )
-    tarefa.estado = RODANDO
-    saida = agentes_programas.rodar(
-        args, tarefa.copia.pasta, agentes_programas.montar_ambiente(), entrada, parar=tarefa.cancelar.is_set
-    )
+    with tempfile.TemporaryDirectory(prefix="kora-vigia-", ignore_cleanup_errors=True) as pasta:
+        marcas = Path(pasta)
+        args, entrada = agentes_programas.montar_comando(
+            tarefa.agente, comando, _instrucao(tarefa), tarefa.editar, marcas, tarefa.conversa, nova
+        )
+        tarefa.estado = RODANDO
+        saida = agentes_programas.rodar(
+            args, tarefa.copia.pasta, agentes_programas.montar_ambiente(), entrada, parar=tarefa.cancelar.is_set
+        )
+        sem_vigia, falhas_do_vigia = agentes_programas.conferir_vigia(tarefa.agente, saida, marcas)
     resultado = agentes_programas.interpretar(tarefa.agente, saida)
     # Com o id escolhido por nos, da para continuar ate uma tarefa cancelada no meio.
     tarefa.conversa = resultado.conversa or tarefa.conversa or (nova if saida.motivo else None)
@@ -307,6 +311,9 @@ def _executar(tarefa: Tarefa, comando: list[str]) -> tuple[str, str]:
         aviso, tarefa.sem_lista = f" {erro}", True
     if saida.motivo == "cancelada":
         return CANCELADA, ""
+    aviso = falhas_do_vigia + aviso
+    if sem_vigia:
+        return FALHOU, sem_vigia + aviso
     if not resultado.deu_certo:
         return FALHOU, resultado.problema + aviso
     mensagem = f"O {tarefa.nome} terminou a tarefa em “{tarefa.projeto}”, em {_tempo(tarefa.segundos)}."

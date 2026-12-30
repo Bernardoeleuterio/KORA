@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from backend import config
+from backend.brain import porta_do_seguranca
 
 PRAZO = 12 * 60
 PRAZO_DO_ANTIGRAVITY = "10m"  # Um pouco antes do nosso, para ele mesmo encerrar e contar o motivo.
@@ -132,7 +133,7 @@ def conferir_versao(agente: str, comando: list[str]) -> None:
 # --- O Seguranca ---
 
 RAIZ = Path(__file__).resolve().parents[2]
-PORTA = Path(__file__).with_name("porta_do_seguranca.py")
+PORTA = Path(porta_do_seguranca.__file__)
 PRAZO_DO_GANCHO = 15  # Mais que o prazo do proprio Seguranca, para ele mesmo desistir e anotar o motivo.
 
 
@@ -206,16 +207,43 @@ def exigir_seguranca(agente: str) -> None:
         )
 
 
-def ajustes_do_claude() -> str:
-    """Com --restricted o Claude ignora os ajustes do dono, e o gancho do Seguranca que esta la: aqui ele volta."""
-    gancho = {
+def _gancho_do_claude(marcas: Path) -> dict:
+    return {
         "type": "command",
         "command": sys.executable,
-        "args": ["-I", "-S", "-B", str(PORTA), str(_pasta_do_seguranca())],
+        "args": ["-I", "-S", "-B", str(PORTA), str(_pasta_do_seguranca()), str(marcas)],
         "timeout": PRAZO_DO_GANCHO,
         "onFailure": "block",
     }
-    return json.dumps({"hooks": {"PreToolUse": [{"matcher": "*", "hooks": [gancho]}]}})
+
+
+def ajustes_do_claude(marcas: Path) -> str:
+    """Com --restricted o Claude ignora os ajustes do dono, e o gancho do Seguranca que esta la: aqui ele volta."""
+    return json.dumps({"hooks": {"PreToolUse": [{"matcher": "*", "hooks": [_gancho_do_claude(marcas)]}]}})
+
+
+def conferir_vigia(agente: str, saida: "Saida", marcas: Path) -> tuple[str, str]:
+    """(problema, aviso) para o dono: o Seguranca conferiu mesmo o que o Claude fez?
+
+    Um ajuste que o Claude nao reconhece some sem erro, e o gancho com ele. A prova de que ele rodou e a marca que a
+    porta deixa em cada acao. O gancho do Antigravity e do dono e nao deixa marca: la, quem confere e o ensaio.
+    """
+    if agente != "claude":
+        return "", ""
+    conferidas = len(list(marcas.glob(f"{porta_do_seguranca.CONFERIDA}-*")))
+    barradas = len(list(marcas.glob(f"{porta_do_seguranca.BARRADA}-*")))
+    if barradas and not conferidas:
+        return "O Segurança deu defeito e barrou tudo o que o Claude tentou. Peça de novo depois de consertar o Segurança.", ""
+    if barradas:
+        quantas = "1 ação" if barradas == 1 else f"{barradas} ações"
+        return "", f" O Segurança deu defeito em {quantas} e barrou: confira se ficou completo."
+    dados = _ler_json(saida.texto)
+    if conferidas or dados is None:
+        return "", ""
+    # Uma resposta sem nenhuma ferramenta tem uma volta so. Sem esse numero, vale a duvida.
+    if dados.get("num_turns") == 1 and not dados.get("permission_denials"):
+        return "", ""
+    return "O Claude trabalhou sem o Segurança conferir as ações dele. Não use o resultado desta tarefa.", ""
 
 
 # --- Os comandos ---
@@ -231,9 +259,18 @@ def conversa_valida(valor: object) -> str | None:
 
 
 def montar_comando(
-    agente: str, comando: list[str], instrucao: str, editar: bool, conversa: str | None = None, nova: str | None = None
+    agente: str,
+    comando: list[str],
+    instrucao: str,
+    editar: bool,
+    marcas: Path,
+    conversa: str | None = None,
+    nova: str | None = None,
 ) -> tuple[list[str], str]:
-    """Os argumentos e o que vai pela entrada padrao. `nova` e o id que o Claude deve dar a uma conversa nova."""
+    """Os argumentos e o que vai pela entrada padrao. `nova` e o id que o Claude deve dar a uma conversa nova.
+
+    `marcas` e a pasta, fora da copia do projeto, em que o Seguranca deixa a prova de que conferiu cada acao.
+    """
     exigir_seguranca(agente)
     if agente == "claude":
         args = [
@@ -242,7 +279,7 @@ def montar_comando(
             "--permission-mode", "acceptEdits" if editar else "dontAsk",
             "--permission-prompts", "none",
             "--strict-mcp-config", "--disallowedTools", "mcp__*",
-            "--settings", ajustes_do_claude(),
+            "--settings", ajustes_do_claude(marcas),
             "--max-turns", MAX_PASSOS,
             "--output-format", "json",
         ]  # fmt: skip
