@@ -151,11 +151,44 @@ def test_nao_apaga_uma_pasta_que_nao_e_mais_o_ambiente(lugar, tmp_path, ambiente
     documentos = tmp_path / "Documentos"
     documentos.mkdir()
     (documentos / "pyvenv.cfg").touch()
+    (documentos / "Scripts").mkdir()
+    (documentos / "Scripts/pythonw.exe").touch()
     # Uma juncao no lugar do ambiente levaria a apagar outra pasta.
     subprocess.run(["cmd", "/c", "mklink", "/J", str(lugar.ambiente), str(documentos)], check=True, capture_output=True)
     assert instalar.executar(lugar, "desinstalar", False, True, nunca) == 1
     assert (documentos / "pyvenv.cfg").is_file()
+    ambiente_de_mentira.clear()
+    assert instalar.executar(lugar, "instalar", False, True, nunca) == 0
+    assert ambiente_de_mentira == []
     lugar.ambiente.rmdir()
+
+
+def test_nao_apaga_nem_muda_o_ambiente_que_o_dono_refez(lugar, ambiente_de_mentira, capsys):
+    instalar.executar(lugar, "instalar", False, True, nunca)
+    # Ele apagou o do instalador e fez outro, a mao, no mesmo lugar.
+    shutil.rmtree(lugar.ambiente)
+    (lugar.ambiente / "Scripts").mkdir(parents=True)
+    for nome in ("pyvenv.cfg", "Scripts/pythonw.exe", "Scripts/ferramenta_dele.exe"):
+        (lugar.ambiente / nome).touch()
+    ambiente_de_mentira.clear()
+    assert instalar.executar(lugar, "instalar", False, True, nunca) == 0
+    assert ambiente_de_mentira == []
+    capsys.readouterr()
+    assert instalar.executar(lugar, "desinstalar", False, True, nunca) == 0
+    assert "não é mais o que eu criei" in capsys.readouterr().out
+    assert (lugar.ambiente / "Scripts/ferramenta_dele.exe").is_file()
+    assert not any((pasta / "KORA.lnk").exists() for pasta in lugar.pastas.values())
+
+
+def test_apagar_o_ambiente_nao_entra_nas_juncoes_de_dentro(lugar, tmp_path, ambiente_de_mentira):
+    instalar.executar(lugar, "instalar", False, True, nunca)
+    documentos = tmp_path / "Documentos"
+    documentos.mkdir()
+    (documentos / "nota.txt").write_text("dele", encoding="utf-8")
+    subprocess.run(["cmd", "/c", "mklink", "/J", str(lugar.ambiente / "desvio"), str(documentos)], check=True, capture_output=True)
+    assert instalar.executar(lugar, "desinstalar", False, True, nunca) == 0
+    assert not lugar.ambiente.exists()
+    assert (documentos / "nota.txt").read_text(encoding="utf-8") == "dele"
 
 
 def test_com_a_kora_aberta_nao_desinstala(lugar, ambiente_de_mentira, capsys):

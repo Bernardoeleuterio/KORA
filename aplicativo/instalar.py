@@ -27,6 +27,8 @@ from aplicativo import escolhas, iniciador, windows  # noqa: E402
 ANOTACOES = "instalacao.json"
 VERSAO_MINIMA = (3, 13)
 AMBIENTE = ".venv"
+# Fica dentro do ambiente que este instalador cria: se o dono o refizer a mao, ela some, e o novo e dele.
+MARCA = "criado-pelo-instalador-da-kora.txt"
 # Os numeros do Windows para cada pasta do usuario, seja qual for o idioma ou o lugar dela.
 PASTAS_DO_WINDOWS = {
     "Área de Trabalho": "b4bfcc3a-db2c-424c-b029-7fe99a87c641",
@@ -101,7 +103,7 @@ class Instalador:
 
     def instalar(self) -> Plano:
         plano = Plano()
-        meu = self.criado["ambiente"]
+        meu = self.criado["ambiente"] and not self._refeito() and not self._desviado()
         if self.ambiente.exists() and not meu:
             if not (self.ambiente / "Scripts/pythonw.exe").is_file():
                 raise NaoDeu(f"A pasta {self.ambiente} já existe, mas está incompleta, e não fui eu que criei. Nada foi mudado.")
@@ -148,7 +150,8 @@ class Instalador:
         for pasta in criado["atalhos"]:
             texto = f"Tirar o atalho {Path(pasta) / 'KORA.lnk'}"
             plano.passos.append(Passo(texto, lambda p=pasta: self._tirar_atalho(p)))
-        if criado["ambiente"]:
+        refeito = criado["ambiente"] and self._refeito()
+        if criado["ambiente"] and not refeito:
             self._conferir_ambiente()
             plano.passos.append(Passo(f"Apagar o ambiente Python que criei em {self.ambiente}", self._apagar_ambiente))
         plano.fica = [
@@ -156,7 +159,9 @@ class Instalador:
             f"Suas escolhas e a senha guardada na janela, em {escolhas.pasta()}.",
             "Suas notas e sua agenda.",
         ]
-        if not criado["ambiente"] and self.ambiente.exists():
+        if refeito:
+            plano.fica.append(f"O ambiente Python em {self.ambiente}: não é mais o que eu criei.")
+        elif not criado["ambiente"] and self.ambiente.exists():
             plano.fica.append(f"O ambiente Python em {self.ambiente}: não fui eu que criei.")
         return plano
 
@@ -167,6 +172,8 @@ class Instalador:
             raise NaoDeu("A KORA precisa do Python 3.13 ou mais novo. Instale por python.org e tente de novo.")
         # Antes de criar: se parar no meio, desinstalar tira o pedaco.
         self._anotar(ambiente=True)
+        self.ambiente.mkdir(exist_ok=True)
+        (self.ambiente / MARCA).write_text("Se este arquivo sumir, desinstalar a KORA deixa esta pasta.\n", encoding="utf-8")
         # O Python do Windows, mesmo se este roteiro estiver rodando dentro de outro ambiente.
         _rodar([getattr(sys, "_base_executable", sys.executable), "-m", "venv", self.ambiente], "criar o ambiente Python")
 
@@ -199,12 +206,17 @@ class Instalador:
         self._atalhos(self.inicializar, "-SemJanela", "-Desfazer")
         self._anotar(com_windows=False)
 
+    def _desviado(self) -> bool:
+        return self.ambiente.is_symlink() or self.ambiente.is_junction()
+
+    def _refeito(self) -> bool:
+        return self.ambiente.exists() and not self._desviado() and not (self.ambiente / MARCA).is_file()
+
     def _conferir_ambiente(self) -> None:
         """Antes de apagar uma pasta inteira: e mesmo o ambiente, no lugar dele e sem desvio para outro."""
         if not self.ambiente.exists():
             return
-        desviado = self.ambiente.is_symlink() or self.ambiente.is_junction()
-        if desviado or not self.ambiente.is_dir() or not (self.ambiente / "pyvenv.cfg").is_file():
+        if self._desviado() or not (self.ambiente / MARCA).is_file():
             raise NaoDeu(f"A pasta {self.ambiente} não parece mais a que eu criei. Não apaguei nada: confira você.")
         if Path(sys.prefix).resolve() == self.ambiente.resolve():
             raise NaoDeu("Para desinstalar, use o “Instalar KORA.cmd”: este Python é o que seria apagado.")
