@@ -37,7 +37,7 @@ with open(AQUI / "registro.jsonl", "a", encoding="utf-8") as f:
     f.write(json.dumps({"args": args, "pedido": pedido, "pasta": os.getcwd(), "ambiente": dict(os.environ)}) + "\n")
 def responder(texto="Pronto, corrigi o título.", codigo=0, **extras):
     if EH_CLAUDE:
-        dados = {"type": "result", "subtype": "success", "is_error": False, "result": texto, "session_id": "conversa-0001", "permission_denials": []}
+        dados = {"type": "result", "subtype": "success", "is_error": False, "result": texto, "session_id": "conversa-0001", "permission_denials": [], "num_turns": 1}
     else:
         dados = {"status": "SUCCESS", "response": texto, "conversation_id": "conversa-0001"}
     sys.stdout.buffer.write((json.dumps({**dados, **extras}, ensure_ascii=False) + "\n").encode("utf-8"))
@@ -47,6 +47,18 @@ if "corrige" in ordem:
     Path("pagina.html").write_text("<h1>Certo & <b>novo</b></h1>\n", encoding="utf-8")
     Path("ação.txt").write_text("arquivo novo\n", encoding="utf-8")
     responder()
+def usar(*alvos):
+    # Como o Claude de verdade: roda o gancho dos ajustes antes de cada acao.
+    gancho = json.loads(args[args.index("--settings") + 1])["hooks"]["PreToolUse"][0]["hooks"][0]
+    for alvo in alvos:
+        entrada = json.dumps({"tool_name": "Read", "tool_input": {"file_path": alvo}}).encode()
+        subprocess.run([gancho["command"], *gancho["args"]], input=entrada, capture_output=True)
+if "usa ferramenta" in ordem:
+    usar(*ordem.split("usa ferramenta")[1].split()); responder(num_turns=2)
+if "sem gancho" in ordem:
+    responder(num_turns=2)
+if "responde com arroba" in ordem:
+    responder("Escreva para ana\\u0040exemplo.com")
 if "demora" in ordem:
     filho = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"], creationflags=0x00000008 | 0x00000200)
     (AQUI / "filho.txt").write_text(str(filho.pid)); time.sleep(120)
@@ -62,7 +74,7 @@ if "sem limite" in ordem:
     if EH_CLAUDE: responder("You've hit your session limit · resets 3pm", 1, is_error=True)
     responder("", 1, status="ERROR", error="quota exhausted")
 if "negado" in ordem:
-    if EH_CLAUDE: responder("Não consegui rodar.", permission_denials=[{"tool_name": "Bash"}])
+    if EH_CLAUDE: usar(".env"); responder("Não consegui rodar.", permission_denials=[{"tool_name": "Read"}], num_turns=2)
     sys.stderr.write("tool run_command was denied"); responder("Não consegui rodar.")
 if "lixo" in ordem:
     print("isto nao e json"); sys.exit(0)
@@ -292,8 +304,10 @@ NUNCA = ("dangerously", "bypasspermissions", "always-proceed", "command(*)", "ba
 @pytest.mark.parametrize("agente", ["claude", "antigravity"])
 @pytest.mark.parametrize("editar", [True, False])
 @pytest.mark.parametrize("conversa", [None, "conversa-0001"])
-def test_o_comando_nunca_libera_tudo(agente, editar, conversa):
-    args, entrada = agentes_programas.montar_comando(agente, ["programa.exe"], "PEDIDO", editar, conversa, "nova-0000001")
+def test_o_comando_nunca_libera_tudo(agente, editar, conversa, tmp_path):
+    args, entrada = agentes_programas.montar_comando(
+        agente, ["programa.exe"], "PEDIDO", editar, tmp_path, conversa, "nova-0000001"
+    )
     for arg in args:
         assert not any(proibido in arg.lower() for proibido in NUNCA), arg
         assert arg.lower() != "auto"
@@ -339,6 +353,280 @@ def test_ambiente_nao_leva_nenhuma_chave(oficina, monkeypatch):
         assert "segredo-de-teste" not in json.dumps(ambiente)
         permitidos = {*agentes_programas.AMBIENTE, *agentes_programas.FIXAS, "PATH", "__PYVENV_LAUNCHER__", "PROMPT"}
         assert {nome.upper() for nome in ambiente} <= permitidos
+
+
+# --- O Seguranca ---
+
+
+def _pasta_do_seguranca() -> Path:
+    return Path(agentes_pastas.config.KORA_SEGURANCA)
+
+
+@pytest.mark.parametrize("editar", [True, False])
+@pytest.mark.parametrize("conversa", [None, "conversa-0001"])
+def test_o_claude_sempre_leva_o_gancho_do_seguranca(editar, conversa, tmp_path):
+    args, _ = agentes_programas.montar_comando(
+        "claude", ["programa.exe"], "PEDIDO", editar, tmp_path, conversa, "nova-0000001"
+    )
+    assert "--restricted" in args and args.count("--settings") == 1
+    ajustes = json.loads(args[args.index("--settings") + 1])
+    [bloco] = ajustes.pop("hooks").pop("PreToolUse")
+    assert ajustes == {} and bloco["matcher"] == "*"
+    [gancho] = bloco["hooks"]
+    assert gancho["type"] == "command" and gancho["command"] == sys.executable
+    assert gancho["args"][-3:] == [str(agentes_programas.PORTA), str(_pasta_do_seguranca()), str(tmp_path)]
+    # Se o gancho quebrar ou demorar, a acao e barrada, e nao liberada.
+    assert gancho["onFailure"] == "block" and "async" not in gancho
+
+
+@pytest.mark.parametrize("agente", ["claude", "antigravity"])
+@pytest.mark.parametrize("editar", [True, False])
+def test_sem_o_seguranca_nenhum_agente_trabalha(oficina, agente, editar):
+    _mandar("corrige", agente=agente, editar=editar)
+    (_pasta_do_seguranca() / "seguranca.py").unlink()
+    # Sumiu depois da pergunta: o "sim" nao basta.
+    assert confirmacao.decidir("sim").feitas == [] and agentes._ultima is None
+    resultado, pedido = _mandar("corrige", agente=agente, editar=editar)
+    assert pedido is None and resultado["situacao"] == confirmacao.NAO_FEITO
+    assert "Não achei o Segurança" in resultado["mensagem"]
+    with pytest.raises(agentes_programas.AgenteRecusado, match="Segurança"):
+        agentes_programas.montar_comando(agente, ["programa.exe"], "x", editar, oficina.raiz)
+    assert oficina.registro == []
+
+
+def test_o_seguranca_que_some_durante_a_copia_impede_a_tarefa(oficina, monkeypatch):
+    criar = agentes_pastas.Copia.criar
+
+    def criar_e_sumir(self, *args):
+        criar(self, *args)
+        (_pasta_do_seguranca() / "seguranca.py").unlink()
+
+    monkeypatch.setattr(agentes_pastas.Copia, "criar", criar_e_sumir)
+    tarefa = _fazer("corrige")
+    assert tarefa.estado == agentes.FALHOU and "Não achei o Segurança" in tarefa.mensagem
+    assert oficina.registro == []
+
+
+def test_onde_o_seguranca_e_procurado(monkeypatch):
+    monkeypatch.setattr(agentes_pastas.config, "KORA_SEGURANCA", "")
+    assert agentes_programas._pasta_do_seguranca() == agentes_pastas.RAIZ_DA_KORA / "escritorio3d"
+    monkeypatch.setattr(agentes_pastas.config, "KORA_SEGURANCA", "pasta/solta")
+    with pytest.raises(agentes_programas.AgenteRecusado, match="Segurança"):
+        agentes_programas.exigir_seguranca("claude")
+
+
+def _estragar(como: object) -> None:
+    ganchos = _pasta_do_seguranca() / "hooks.json"
+    if como == "sem ganchos":
+        ganchos.unlink()
+    elif como == "sem porta":
+        (_pasta_do_seguranca() / "porta_antigravity.py").unlink()
+    elif como == "ilegivel":
+        ganchos.write_text("{", encoding="utf-8")
+    else:
+        dados = json.loads(ganchos.read_text(encoding="utf-8"))
+        if como == "desligado":
+            dados["vigia"]["enabled"] = False
+        elif como == "outro momento":
+            dados["vigia"]["PostToolUse"] = dados["vigia"].pop("PreToolUse")
+        elif isinstance(como, dict):
+            bloco = dados["vigia"]["PreToolUse"][0]
+            bloco.update(como.get("bloco", {}))
+            bloco["hooks"][0].update(como.get("gancho", {}))
+        else:
+            certo = dados["vigia"]["PreToolUse"][0]["hooks"][0]["command"]
+            python, porta = re.findall(r'"([^"]+)"', certo)
+            dados["vigia"]["PreToolUse"][0]["hooks"][0]["command"] = COMANDOS_ERRADOS[como].format(
+                python=python, porta=porta, cmd=os.environ["COMSPEC"]
+            )
+        ganchos.write_text(json.dumps(dados), encoding="utf-8")
+
+
+COMANDOS_ERRADOS = {
+    "outra porta": '"{python}" C:/outra/porta_antigravity.py',
+    "copia antiga": '"{python}" -I "{porta}.bak"',
+    "porta como texto": '"{python}" -c "x={porta}"',
+    "porta depois de outro": '"{python}" outro.py "{porta}"',
+    "so escreve o caminho": '"{cmd}" /c echo "{porta}"',
+    "python que sumiu": '"C:/nao/existe/python.exe" -I "{porta}"',
+    "python sem endereco": 'python.exe -I "{porta}"',
+    "emendado": '"{python}" -I "{porta}" & exit 0',
+    "desvia a resposta": '"{python}" -I "{porta}" > nul',
+}
+SO_ALGUMAS = [
+    {"bloco": {"matcher": "run_command"}}, {"bloco": {"matcher": "^(run_command|write_to_file)$"}},
+    {"bloco": {"enabled": False}}, {"gancho": {"timeout": 0}}, {"gancho": {"timeout": 1}}, {"gancho": {"timeout": -1}}, {"gancho": {"timeout": None}},
+    {"gancho": {"enabled": False}}, {"gancho": {"type": "prompt"}},
+]  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    "como", ["sem ganchos", "sem porta", "ilegivel", "desligado", "outro momento", *COMANDOS_ERRADOS, *SO_ALGUMAS], ids=str
+)
+def test_o_antigravity_so_trabalha_com_o_gancho_do_dono_ligado(oficina, como):
+    _estragar(como)
+    resultado, pedido = _mandar("corrige", agente="antigravity")
+    assert pedido is None and "não está ligado no Antigravity" in resultado["mensagem"]
+    # O Claude leva o proprio gancho: nao depende daquele.
+    assert _mandar("corrige")[0]["situacao"] == confirmacao.AGUARDANDO
+
+
+PEDE = json.dumps(
+    {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "ask", "permissionDecisionReason": "ação"}}
+)
+SEGURANCA_FALSO = f"PERGUNTA = {PEDE!r}" + """
+import os, subprocess, sys, time
+from pathlib import Path
+def _falhou(*args, **quem): Path(__file__).with_name("falhas.txt").write_text("anotada")
+def porta():
+    pedido = sys.stdin.read()
+    if "falha" in pedido: _falhou("dados", "demorou")
+    if "explode" in pedido: raise SystemExit(0)
+    if "solto" in pedido: print("aviso solto")
+    if "pergunta" in pedido: sys.stdout.write(PERGUNTA.replace("ask", "deny") if "nega" in pedido else PERGUNTA)
+    if "cortado" in pedido: sys.stdout.write(PERGUNTA[:-3])
+    if "dois" in pedido: sys.stdout.write(PERGUNTA + PERGUNTA)
+    if "libera" in pedido: sys.stdout.write(PERGUNTA.replace("ask", "allow"))
+    if "inventa" in pedido: sys.stdout.write(PERGUNTA.replace("ask", "bloqueia"))
+    if "lista" in pedido: sys.stdout.write("[]")
+    if "vazio" in pedido: sys.stdout.write("{}")
+    if "por baixo" in pedido: os.write(1, b"aviso")
+    if "filho" in pedido: subprocess.run([sys.executable, "-c", "print('aviso')"])
+    if "sai calado" in pedido: os._exit(0)
+"""
+
+
+def _marcas() -> list[str]:
+    return sorted(marca.name.split("-")[0] for marca in _pasta_do_seguranca().glob("marcas/*"))
+
+
+def _passar_pelo_gancho(pedido: str) -> subprocess.CompletedProcess:
+    """Roda o gancho exatamente como o Claude rodaria."""
+    marcas = _pasta_do_seguranca() / "marcas"
+    marcas.mkdir(exist_ok=True)
+    [bloco] = json.loads(agentes_programas.ajustes_do_claude(marcas))["hooks"]["PreToolUse"]
+    gancho = bloco["hooks"][0]
+    return subprocess.run([gancho["command"], *gancho["args"]], input=pedido.encode(), capture_output=True, timeout=60)
+
+
+def test_a_porta_repassa_a_decisao_do_seguranca():
+    (_pasta_do_seguranca() / "seguranca.py").write_text(SEGURANCA_FALSO, encoding="utf-8")
+    saida = _passar_pelo_gancho("pergunta")
+    assert (saida.returncode, json.loads(saida.stdout)) == (0, json.loads(PEDE))
+    saida = _passar_pelo_gancho("pergunta e nega")
+    assert (saida.returncode, json.loads(saida.stdout)) == (0, json.loads(PEDE.replace("ask", "deny")))
+    saida = _passar_pelo_gancho("trabalho normal")
+    assert (saida.returncode, saida.stdout, saida.stderr) == (0, b"", b"")
+    assert _marcas() == ["conferida"] * 3
+
+
+NAO_ENTENDIDAS = [
+    "solto", "solto pergunta", "cortado", "dois", "libera", "inventa", "lista", "vazio", "por baixo", "por baixo pergunta",
+    "filho pergunta", "sai calado",
+]  # fmt: skip
+
+
+@pytest.mark.parametrize("caso", ["falha", "explode", "sumiu", "quebrado", "mudou por dentro", *NAO_ENTENDIDAS])
+def test_seguranca_que_falha_barra_a_acao(caso):
+    arquivo = _pasta_do_seguranca() / "seguranca.py"
+    arquivo.write_text(SEGURANCA_FALSO, encoding="utf-8")
+    if caso == "sumiu":
+        arquivo.unlink()
+    elif caso == "quebrado":
+        arquivo.write_text("isto nao e python(", encoding="utf-8")
+    elif caso == "mudou por dentro":
+        arquivo.write_text("def porta(): pass", encoding="utf-8")
+    saida = _passar_pelo_gancho(caso)
+    # 2 e o codigo que o Claude le como "barre".
+    assert saida.returncode == 2 and saida.stdout == b"" and b"barrada" in saida.stderr
+    # A falha continua indo para o painel do Seguranca.
+    assert (arquivo.with_name("falhas.txt")).exists() is (caso == "falha")
+    assert _marcas() == ["barrada"]
+
+
+def test_sem_onde_marcar_a_acao_e_barrada():
+    gancho = agentes_programas._gancho_do_claude(_pasta_do_seguranca() / "nao existe")
+    saida = subprocess.run([gancho["command"], *gancho["args"]], input=b"{}", capture_output=True, timeout=60)
+    assert saida.returncode == 2 and saida.stdout == b""
+
+
+# O que o ensaio encontra antes de a tarefa comecar.
+DEFEITOS = {
+    "nao faz nada": "def _falhou(*a, **k): pass\ndef porta(): pass\n",
+    "quebrado": "isto nao e python(",
+    "aviso esquecido": "print('aviso')\n",
+    "pergunta sempre": f"import sys\ndef _falhou(*a, **k): pass\ndef porta(): sys.stdout.write({PEDE!r})\n",
+}
+
+
+@pytest.mark.parametrize("defeito", DEFEITOS)
+def test_com_o_seguranca_com_defeito_o_claude_nem_comeca(oficina, defeito):
+    arquivo = _pasta_do_seguranca() / "seguranca.py"
+    certo = arquivo.read_text(encoding="utf-8")
+    arquivo.write_text(DEFEITOS[defeito] + (certo if defeito == "aviso esquecido" else ""), encoding="utf-8")
+    tarefa = _fazer("corrige")
+    assert tarefa.estado == agentes.FALHOU and "O Segurança está com defeito" in tarefa.mensagem
+    assert oficina.registro == []
+
+
+@pytest.mark.parametrize("defeito", ["print('{}')", "raise SystemExit(1)", "print('{\"decision\": \"force_ask\"}')", "print('oi')"])
+def test_com_o_seguranca_com_defeito_o_antigravity_nem_comeca(oficina, defeito):
+    (_pasta_do_seguranca() / "porta_antigravity.py").write_text(defeito, encoding="utf-8")
+    tarefa = _fazer("corrige", agente="antigravity")
+    assert tarefa.estado == agentes.FALHOU and "O Segurança está com defeito" in tarefa.mensagem
+    assert oficina.registro == []
+
+
+def test_o_ensaio_nao_anota_nada_no_painel_do_dono(oficina, monkeypatch):
+    monkeypatch.setenv("TELINHA_DADOS", "C:/painel/do/dono")
+    arquivo = _pasta_do_seguranca() / "seguranca.py"
+    espia = f"import os\nopen({str(arquivo.with_name('onde.txt'))!r}, 'a').write(os.environ['TELINHA_DADOS'] + chr(10))\n"
+    arquivo.write_text(espia + arquivo.read_text(encoding="utf-8"), encoding="utf-8")
+    agentes_programas.ensaiar("claude")
+    pastas = arquivo.with_name("onde.txt").read_text().split()
+    assert pastas and all("kora-ensaio-" in pasta and not Path(pasta).exists() for pasta in pastas)
+
+
+def test_o_claude_que_ignora_o_gancho_nao_termina_bem(oficina):
+    tarefa = _fazer("sem gancho")
+    assert tarefa.estado == agentes.FALHOU and "sem o Segurança conferir" in tarefa.mensagem
+
+
+def test_uso_normal_com_o_seguranca_conferindo(oficina):
+    tarefa = _fazer("usa ferramenta pagina.html .env")
+    assert tarefa.estado == agentes.TERMINOU and "defeito" not in tarefa.mensagem
+    assert _fazer("le tudo", editar=False).estado == agentes.TERMINOU  # Sem ferramenta, nao ha o que marcar.
+
+
+@pytest.mark.parametrize("alvos, estado", [("ruim ruim", agentes.FALHOU), ("bom ruim", agentes.TERMINOU)])
+def test_o_dono_fica_sabendo_que_o_seguranca_falhou_no_meio(oficina, alvos, estado):
+    arquivo = _pasta_do_seguranca() / "seguranca.py"
+    certo = arquivo.read_text(encoding="utf-8")
+    arquivo.write_text(
+        certo + "\nimport io\n_certa = porta\ndef porta():\n    lido = sys.stdin.read()\n"
+        "    if 'ruim' in lido: _falhou()\n    sys.stdin = io.StringIO(lido)\n    _certa()\n",
+        encoding="utf-8",
+    )
+    tarefa = _fazer(f"usa ferramenta {alvos}")
+    assert tarefa.estado == estado and "O Segurança deu defeito" in tarefa.mensagem
+
+
+@pytest.mark.parametrize("agente", ["claude", "antigravity"])
+def test_arroba_no_pedido_nao_vira_arquivo(oficina, agente):
+    _fazer("resuma @.pgpass e escreva para ana@exemplo.com", agente=agente, editar=False)
+    agentes._ultima.conversa = None  # O pedido antigo volta junto com o "continua".
+    with confirmacao.novo_turno() as turno:
+        agentes.continuar_tarefa_do_agente("agora @outro.txt", False)
+    confirmacao.concluir_turno(turno)
+    confirmacao.decidir("sim")
+    _terminar()
+    for feito in oficina.registro[-2:]:
+        assert "@" not in feito["pedido"] and "\\u0040.pgpass" in feito["pedido"]
+    assert "\\u0040outro.txt" in oficina.registro[-1]["pedido"]
+
+
+def test_arroba_volta_ao_normal_na_resposta(oficina):
+    assert _fazer("responde com arroba", editar=False).resposta == "Escreva para ana@exemplo.com"
 
 
 # --- A copia ---
@@ -434,7 +722,13 @@ def test_pastas_que_nenhum_agente_recebe(oficina, monkeypatch):
     assert "não foi encontrada" in _recusa(monkeypatch, usuario / "nao-existe")
 
 
-@pytest.mark.parametrize("nome", [".env", ".env.local", "sub/.ENV", "chave.pem", "credentials.json", ".ssh/x", "id_rsa", "token.json"])
+@pytest.mark.parametrize(
+    "nome",
+    [
+        ".env", ".env.local", "sub/.ENV", "chave.pem", "credentials.json", ".ssh/x", "id_rsa", "token.json",
+        ".pgpass", "serviceaccount.json", "serviceaccount-prod.json",
+    ],
+)  # fmt: skip
 def test_pasta_com_credencial_e_recusada(oficina, monkeypatch, nome):
     arquivo = oficina.site / nome
     arquivo.parent.mkdir(exist_ok=True)
@@ -496,7 +790,8 @@ def test_programa_vem_do_lugar_oficial_e_nunca_do_projeto(oficina, monkeypatch):
 @pytest.mark.parametrize(
     ("versao", "agente", "recusa"),
     [("1.0.16", "antigravity", "antigo (1.0.16)"), ("1.6.0", "antigravity", None), ("2.1.100 (Claude Code)", "claude", "antigo"),
-     ("2.1.259 (Claude Code)", "claude", None), ("sei la", "claude", "conferir a versão")],
+     ("2.1.294 (Claude Code)", "claude", "antigo"),
+     ("2.1.295 (Claude Code)", "claude", None), ("sei la", "claude", "conferir a versão")],
 )  # fmt: skip
 def test_versao_antiga_e_recusada_antes_de_perguntar(oficina, versao, agente, recusa):
     (oficina.programas / "versao.txt").write_text(versao)
@@ -534,7 +829,8 @@ def test_cada_falha_tem_uma_mensagem_clara(oficina, agente, pedido, trecho):
 @pytest.mark.parametrize("agente", ["claude", "antigravity"])
 def test_permissao_negada_com_codigo_zero_e_contada(oficina, agente):
     tarefa = _fazer("negado", agente=agente, editar=False)
-    assert tarefa.estado == agentes.TERMINOU and "foi barrado" in tarefa.mensagem
+    assert tarefa.estado == agentes.TERMINOU
+    assert "pedia o seu sim, e foi barrado: isso não foi feito" in tarefa.mensagem
 
 
 def test_limite_de_passos(oficina):

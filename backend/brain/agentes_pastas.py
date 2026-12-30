@@ -27,8 +27,9 @@ PESADAS = {".git", "node_modules", ".venv", "venv", "__pycache__", ".tox", ".myp
 CREDENCIAIS = (
     ".env", ".env.*", "*.pem", "*.key", "*.pfx", "*.p12", "*.ppk", "*.kdbx", "id_rsa*", "id_dsa*", "id_ecdsa*",
     "id_ed25519*", ".netrc", "_netrc", ".npmrc", ".pypirc", ".git-credentials", "credentials", "credentials.json",
-    "*credentials*.json", "client_secret*.json", "service-account*.json", "service_account*.json", "token.json",
-    "token.pickle", "secrets.json", "secrets.toml", "secrets.y*ml", "conectores.json",
+    "*credentials*.json", "client_secret*.json", "service-account*.json", "service_account*.json",
+    "serviceaccount*.json", ".pgpass", "token.json", "token.pickle",
+    "secrets.json", "secrets.toml", "secrets.y*ml", "conectores.json",
 )  # fmt: skip
 SO_MODELO = (".env.example", ".env.sample", ".env.template", ".env.exemplo", "*.pub")
 PASTAS_DE_CREDENCIAL = {".ssh", ".aws", ".gnupg", ".azure", ".kube", ".docker"}

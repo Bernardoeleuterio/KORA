@@ -10,11 +10,17 @@ import json
 import os
 import re
 import subprocess
+import sys
+import tempfile
 import threading
 import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
+
+from backend import config
+from backend.brain import porta_do_seguranca
 
 PRAZO = 12 * 60
 PRAZO_DO_ANTIGRAVITY = "10m"  # Um pouco antes do nosso, para ele mesmo encerrar e contar o motivo.
@@ -44,7 +50,7 @@ PROGRAMAS = {
         "Claude",
         "claude.exe",
         ("USERPROFILE", r".local\bin"),
-        (2, 1, 259),  # A primeira com --permission-prompts.
+        (2, 1, 295),  # A primeira com onFailure nos ganchos; antes dela, um Seguranca quebrado deixaria tudo passar.
         "Instale o Claude Code pelo instalador oficial e abra uma vez para entrar na conta.",
         "Atualize com “claude update” e tente de novo.",
         "Abra o Claude Code uma vez, entre na sua conta e tente de novo.",
@@ -126,6 +132,180 @@ def conferir_versao(agente: str, comando: list[str]) -> None:
         )
 
 
+# --- O Seguranca ---
+
+RAIZ = Path(__file__).resolve().parents[2]
+PORTA = Path(porta_do_seguranca.__file__)
+PRAZO_DO_GANCHO = 15  # Mais que o prazo do proprio Seguranca, para ele mesmo desistir e anotar o motivo.
+
+
+def _pasta_do_seguranca() -> Path:
+    return Path(config.KORA_SEGURANCA) if config.KORA_SEGURANCA else RAIZ / "escritorio3d"
+
+
+def _ganchos_do_antigravity() -> Path:
+    return Path.home() / ".gemini" / "config" / "hooks.json"
+
+
+# O prazo do proprio Seguranca: cortado antes, o Antigravity seguiria como se nao houvesse gancho.
+PRAZO_MINIMO_NO_ANTIGRAVITY = 5
+PARA_TODAS = ("", "*", ".*")
+
+
+def _chama_a_porta(comando: str, porta: Path) -> list[str] | None:
+    """O comando ja separado, se for so um Python que existe rodando exatamente aquele arquivo."""
+    # O Antigravity passa o gancho pelo cmd.exe: com estes sinais, o comando poderia ser outro.
+    if re.search(r"[&|<>^%!\r\n]", comando):
+        return None
+    partes = [parte.strip('"') for parte in re.findall(r'(?:[^\s"]|"[^"]*")+', comando)]
+    if len(partes) < 2 or not set(partes[1:-1]) <= {"-I", "-S", "-B", "-E", "-s", "-u"}:
+        return None
+    programa = Path(partes[0])
+    if not re.fullmatch(r"python[\d.]*\.exe", programa.name.lower()):
+        return None
+    if not programa.is_absolute() or not programa.is_file():
+        return None
+    igual = os.path.normcase(os.path.normpath(partes[-1])) == os.path.normcase(os.path.normpath(porta))
+    return partes if igual else None
+
+
+def _vigia_o_antigravity(porta: Path) -> list[str] | None:
+    """O comando do gancho que o dono instalou no Antigravity, se estiver ligado, para tudo, e chamar este Seguranca."""
+
+    def ligado(item: dict) -> bool:
+        return item.get("enabled", True) is True
+
+    if not porta.is_file():
+        return None
+    try:
+        for grupo in json.loads(_ganchos_do_antigravity().read_text(encoding="utf-8-sig")).values():
+            for bloco in (grupo.get("PreToolUse") or []) if isinstance(grupo, dict) and ligado(grupo) else []:
+                if not ligado(bloco) or bloco.get("matcher", "") not in PARA_TODAS:
+                    continue
+                for gancho in bloco["hooks"]:
+                    prazo = gancho.get("timeout", PRAZO_DO_GANCHO)
+                    if not ligado(gancho) or gancho.get("type", "command") != "command":
+                        continue
+                    if type(prazo) not in (int, float) or prazo <= PRAZO_MINIMO_NO_ANTIGRAVITY:
+                        continue
+                    if comando := _chama_a_porta(gancho["command"], porta):
+                        return comando
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        pass
+    return None
+
+
+def exigir_seguranca(agente: str) -> None:
+    """Nenhum agente trabalha sem vigia: falta o Seguranca, falta a tarefa, e o dono fica sabendo."""
+    pasta, nome = _pasta_do_seguranca(), PROGRAMAS[agente].nome
+    if not pasta.is_absolute() or not (pasta / "seguranca.py").is_file():
+        raise AgenteRecusado(
+            f"Não achei o Segurança neste computador, e o {nome} não trabalha sem ele vigiando. Nada foi feito."
+        )
+    if agente == "antigravity" and not _vigia_o_antigravity(pasta / "porta_antigravity.py"):
+        raise AgenteRecusado(
+            "O Segurança não está ligado no Antigravity, ou não confere todas as ações dele, e ele não trabalha sem vigia. "
+            "Nada foi feito."
+        )
+
+
+def _decisao(texto: str) -> str | None:
+    """O que o Seguranca respondeu: "" sem objecao, "sim" quando segura a acao, None quando nao da para entender."""
+    if not texto.strip():
+        return ""
+    try:
+        dados = json.loads(texto)
+        if dados == {}:
+            return ""  # E assim que ele se cala no Antigravity.
+        decisao = dados.get("decision") or dados["hookSpecificOutput"]["permissionDecision"]
+    except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
+        return None
+    return "sim" if decisao in ("ask", "force_ask", "deny") else None
+
+
+def ensaiar(agente: str) -> None:
+    """Antes de cada tarefa, com o mesmo comando dela: ler um arquivo comum passa, e gravar um .env pede o "sim".
+
+    As anotacoes do ensaio ficam em uma pasta temporaria: o painel do dono nao mostra pedidos que ninguem fez.
+    """
+    exigir_seguranca(agente)
+    with tempfile.TemporaryDirectory(prefix="kora-ensaio-", ignore_cleanup_errors=True) as temporaria:
+        comum, segredo = str(Path(temporaria, "leia.txt")), str(Path(temporaria, ".env"))
+        if agente == "claude":
+            gancho = _gancho_do_claude(Path(temporaria))
+            comando = [gancho["command"], *gancho["args"]]
+            pedidos = [
+                {"hook_event_name": "PreToolUse", "tool_name": nome, "tool_input": entrada, "cwd": temporaria}
+                for nome, entrada in (
+                    ("Read", {"file_path": comum}),
+                    ("Write", {"file_path": segredo, "content": "x"}),
+                )
+            ]
+        else:
+            comando = _vigia_o_antigravity(_pasta_do_seguranca() / "porta_antigravity.py")
+            pedidos = [
+                {"toolCall": {"name": nome, "args": entrada}, "cwd": temporaria}
+                for nome, entrada in (
+                    ("view_file", {"AbsolutePath": comum}),
+                    ("write_to_file", {"TargetFile": segredo}),
+                )
+            ]
+        ambiente = montar_ambiente(TELINHA_DADOS=temporaria)
+
+        def passar(pedido: dict) -> str | None:
+            try:
+                saida = rodar(comando, Path(temporaria), ambiente, json.dumps(pedido), prazo=PRAZO_DO_GANCHO)
+            except OSError:
+                return None
+            return _decisao(saida.texto) if saida.codigo == 0 else None
+
+        with ThreadPoolExecutor(2) as juntos:
+            respostas = list(juntos.map(passar, pedidos))
+    if respostas != ["", "sim"]:
+        raise AgenteRecusado(
+            f"O Segurança está com defeito, e o {PROGRAMAS[agente].nome} não trabalha sem ele vigiando. Nada foi feito."
+        )
+
+
+def _gancho_do_claude(marcas: Path) -> dict:
+    return {
+        "type": "command",
+        "command": sys.executable,
+        "args": ["-I", "-S", "-B", str(PORTA), str(_pasta_do_seguranca()), str(marcas)],
+        "timeout": PRAZO_DO_GANCHO,
+        "onFailure": "block",
+    }
+
+
+def ajustes_do_claude(marcas: Path) -> str:
+    """Com --restricted o Claude ignora os ajustes do dono, e o gancho do Seguranca que esta la: aqui ele volta."""
+    return json.dumps({"hooks": {"PreToolUse": [{"matcher": "*", "hooks": [_gancho_do_claude(marcas)]}]}})
+
+
+def conferir_vigia(agente: str, saida: "Saida", marcas: Path) -> tuple[str, str]:
+    """(problema, aviso) para o dono: o Seguranca conferiu mesmo o que o Claude fez?
+
+    Um ajuste que o Claude nao reconhece some sem erro, e o gancho com ele. A prova de que ele rodou e a marca que a
+    porta deixa em cada acao. O gancho do Antigravity e do dono e nao deixa marca: la, quem confere e o ensaio.
+    """
+    if agente != "claude":
+        return "", ""
+    conferidas = len(list(marcas.glob(f"{porta_do_seguranca.CONFERIDA}-*")))
+    barradas = len(list(marcas.glob(f"{porta_do_seguranca.BARRADA}-*")))
+    if barradas and not conferidas:
+        return "O Segurança deu defeito e barrou tudo o que o Claude tentou. Peça de novo depois de consertar o Segurança.", ""
+    if barradas:
+        quantas = "1 ação" if barradas == 1 else f"{barradas} ações"
+        return "", f" O Segurança deu defeito em {quantas} e barrou: confira se ficou completo."
+    dados = _ler_json(saida.texto)
+    if conferidas or dados is None:
+        return "", ""
+    # Uma resposta sem nenhuma ferramenta tem uma volta so. Sem esse numero, vale a duvida.
+    if dados.get("num_turns") == 1 and not dados.get("permission_denials"):
+        return "", ""
+    return "O Claude trabalhou sem o Segurança conferir as ações dele. Não use o resultado desta tarefa.", ""
+
+
 # --- Os comandos ---
 
 # Por cima do que o dono tiver nas configuracoes dele: nada roda sem perguntar, e aqui ninguem responde.
@@ -139,9 +319,19 @@ def conversa_valida(valor: object) -> str | None:
 
 
 def montar_comando(
-    agente: str, comando: list[str], instrucao: str, editar: bool, conversa: str | None = None, nova: str | None = None
+    agente: str,
+    comando: list[str],
+    instrucao: str,
+    editar: bool,
+    marcas: Path,
+    conversa: str | None = None,
+    nova: str | None = None,
 ) -> tuple[list[str], str]:
-    """Os argumentos e o que vai pela entrada padrao. `nova` e o id que o Claude deve dar a uma conversa nova."""
+    """Os argumentos e o que vai pela entrada padrao. `nova` e o id que o Claude deve dar a uma conversa nova.
+
+    `marcas` e a pasta, fora da copia do projeto, em que o Seguranca deixa a prova de que conferiu cada acao.
+    """
+    exigir_seguranca(agente)
     if agente == "claude":
         args = [
             *comando, "-p", "--restricted",
@@ -149,6 +339,7 @@ def montar_comando(
             "--permission-mode", "acceptEdits" if editar else "dontAsk",
             "--permission-prompts", "none",
             "--strict-mcp-config", "--disallowedTools", "mcp__*",
+            "--settings", ajustes_do_claude(marcas),
             "--max-turns", MAX_PASSOS,
             "--output-format", "json",
         ]  # fmt: skip
