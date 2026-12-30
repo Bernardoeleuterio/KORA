@@ -11,9 +11,11 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -204,6 +206,64 @@ def exigir_seguranca(agente: str) -> None:
         raise AgenteRecusado(
             "O Segurança não está ligado no Antigravity, ou não confere todas as ações dele, e ele não trabalha sem vigia. "
             "Nada foi feito."
+        )
+
+
+def _decisao(texto: str) -> str | None:
+    """O que o Seguranca respondeu: "" sem objecao, "sim" quando segura a acao, None quando nao da para entender."""
+    if not texto.strip():
+        return ""
+    try:
+        dados = json.loads(texto)
+        if dados == {}:
+            return ""  # E assim que ele se cala no Antigravity.
+        decisao = dados.get("decision") or dados["hookSpecificOutput"]["permissionDecision"]
+    except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
+        return None
+    return "sim" if decisao in ("ask", "force_ask", "deny") else None
+
+
+def ensaiar(agente: str) -> None:
+    """Antes de cada tarefa, com o mesmo comando dela: ler um arquivo comum passa, e gravar um .env pede o "sim".
+
+    As anotacoes do ensaio ficam em uma pasta temporaria: o painel do dono nao mostra pedidos que ninguem fez.
+    """
+    exigir_seguranca(agente)
+    with tempfile.TemporaryDirectory(prefix="kora-ensaio-", ignore_cleanup_errors=True) as temporaria:
+        comum, segredo = str(Path(temporaria, "leia.txt")), str(Path(temporaria, ".env"))
+        if agente == "claude":
+            gancho = _gancho_do_claude(Path(temporaria))
+            comando = [gancho["command"], *gancho["args"]]
+            pedidos = [
+                {"hook_event_name": "PreToolUse", "tool_name": nome, "tool_input": entrada, "cwd": temporaria}
+                for nome, entrada in (
+                    ("Read", {"file_path": comum}),
+                    ("Write", {"file_path": segredo, "content": "x"}),
+                )
+            ]
+        else:
+            comando = _vigia_o_antigravity(_pasta_do_seguranca() / "porta_antigravity.py")
+            pedidos = [
+                {"toolCall": {"name": nome, "args": entrada}, "cwd": temporaria}
+                for nome, entrada in (
+                    ("view_file", {"AbsolutePath": comum}),
+                    ("write_to_file", {"TargetFile": segredo}),
+                )
+            ]
+        ambiente = montar_ambiente(TELINHA_DADOS=temporaria)
+
+        def passar(pedido: dict) -> str | None:
+            try:
+                saida = rodar(comando, Path(temporaria), ambiente, json.dumps(pedido), prazo=PRAZO_DO_GANCHO)
+            except OSError:
+                return None
+            return _decisao(saida.texto) if saida.codigo == 0 else None
+
+        with ThreadPoolExecutor(2) as juntos:
+            respostas = list(juntos.map(passar, pedidos))
+    if respostas != ["", "sim"]:
+        raise AgenteRecusado(
+            f"O Segurança está com defeito, e o {PROGRAMAS[agente].nome} não trabalha sem ele vigiando. Nada foi feito."
         )
 
 

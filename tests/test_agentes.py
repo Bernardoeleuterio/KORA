@@ -550,6 +550,43 @@ def test_sem_onde_marcar_a_acao_e_barrada():
     assert saida.returncode == 2 and saida.stdout == b""
 
 
+# O que o ensaio encontra antes de a tarefa comecar.
+DEFEITOS = {
+    "nao faz nada": "def _falhou(*a, **k): pass\ndef porta(): pass\n",
+    "quebrado": "isto nao e python(",
+    "aviso esquecido": "print('aviso')\n",
+    "pergunta sempre": f"import sys\ndef _falhou(*a, **k): pass\ndef porta(): sys.stdout.write({PEDE!r})\n",
+}
+
+
+@pytest.mark.parametrize("defeito", DEFEITOS)
+def test_com_o_seguranca_com_defeito_o_claude_nem_comeca(oficina, defeito):
+    arquivo = _pasta_do_seguranca() / "seguranca.py"
+    certo = arquivo.read_text(encoding="utf-8")
+    arquivo.write_text(DEFEITOS[defeito] + (certo if defeito == "aviso esquecido" else ""), encoding="utf-8")
+    tarefa = _fazer("corrige")
+    assert tarefa.estado == agentes.FALHOU and "O Segurança está com defeito" in tarefa.mensagem
+    assert oficina.registro == []
+
+
+@pytest.mark.parametrize("defeito", ["print('{}')", "raise SystemExit(1)", "print('{\"decision\": \"force_ask\"}')", "print('oi')"])
+def test_com_o_seguranca_com_defeito_o_antigravity_nem_comeca(oficina, defeito):
+    (_pasta_do_seguranca() / "porta_antigravity.py").write_text(defeito, encoding="utf-8")
+    tarefa = _fazer("corrige", agente="antigravity")
+    assert tarefa.estado == agentes.FALHOU and "O Segurança está com defeito" in tarefa.mensagem
+    assert oficina.registro == []
+
+
+def test_o_ensaio_nao_anota_nada_no_painel_do_dono(oficina, monkeypatch):
+    monkeypatch.setenv("TELINHA_DADOS", "C:/painel/do/dono")
+    arquivo = _pasta_do_seguranca() / "seguranca.py"
+    espia = f"import os\nopen({str(arquivo.with_name('onde.txt'))!r}, 'a').write(os.environ['TELINHA_DADOS'] + chr(10))\n"
+    arquivo.write_text(espia + arquivo.read_text(encoding="utf-8"), encoding="utf-8")
+    agentes_programas.ensaiar("claude")
+    pastas = arquivo.with_name("onde.txt").read_text().split()
+    assert pastas and all("kora-ensaio-" in pasta and not Path(pasta).exists() for pasta in pastas)
+
+
 def test_o_claude_que_ignora_o_gancho_nao_termina_bem(oficina):
     tarefa = _fazer("sem gancho")
     assert tarefa.estado == agentes.FALHOU and "sem o Segurança conferir" in tarefa.mensagem

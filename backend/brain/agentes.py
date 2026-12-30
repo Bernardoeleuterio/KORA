@@ -289,6 +289,7 @@ def _executar(tarefa: Tarefa, comando: list[str]) -> tuple[str, str]:
     tarefa.copia.conferir_antes_de(tarefa.agente)
     if tarefa.cancelar.is_set():
         return CANCELADA, ""
+    agentes_programas.ensaiar(tarefa.agente)
     nova = str(uuid.uuid4()) if tarefa.agente == "claude" and not tarefa.conversa else None
     with tempfile.TemporaryDirectory(prefix="kora-vigia-", ignore_cleanup_errors=True) as pasta:
         marcas = Path(pasta)
