@@ -11,6 +11,7 @@ nao-ligar-com-windows] [--simular] [--sim]
 import argparse
 import ctypes
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -183,7 +184,8 @@ class Instalador:
 
     def _atalhos(self, pasta: str | Path, *opcoes: str) -> None:
         def aspas(caminho) -> str:
-            return "'" + str(caminho).replace("'", "''") + "'"
+            # Para o PowerShell, as curvas tambem fecham o texto.
+            return "'" + re.sub("(['‘’‚‛])", r"\1\1", str(caminho)) + "'"
 
         roteiro = f"& {aspas(self.raiz / 'aplicativo/atalhos.ps1')} -Pastas {aspas(pasta)} {' '.join(opcoes)}; exit $LASTEXITCODE"
         # So para este comando: a regra de roteiros do Windows continua igual.

@@ -129,6 +129,21 @@ def test_ligar_com_o_windows_e_uma_escolha_separada(lugar, ambiente_de_mentira, 
     assert not novo.exists()
 
 
+def test_aspas_curvas_no_caminho_nao_quebram_o_atalho(lugar, tmp_path):
+    """O PowerShell trata as aspas curvas como a reta: sem cuidado, o resto do caminho viraria comando."""
+    pasta = tmp_path / "Joana D’Arc; ni invadiu ‘a‚b"
+    pasta.mkdir()
+    raiz = tmp_path / "KORA d’água"
+    shutil.copytree(lugar.raiz, raiz)
+    (raiz / ".venv/Scripts").mkdir(parents=True)
+    (raiz / ".venv/Scripts/pythonw.exe").touch()
+    outro = instalar.Instalador(raiz, {"Área de Trabalho": pasta}, tmp_path / "Inicializar")
+    assert instalar.executar(outro, "instalar", False, True, nunca) == 0
+    assert (pasta / "KORA.lnk").is_file()
+    assert instalar.executar(outro, "desinstalar", False, True, nunca) == 0
+    assert list(pasta.iterdir()) == []
+
+
 def test_falha_no_meio_fica_anotada_e_da_para_desfazer(lugar, ambiente_de_mentira, monkeypatch, capsys):
     de_mentira = instalar._rodar
 
