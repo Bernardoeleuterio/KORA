@@ -1,6 +1,6 @@
 # Aplicativo da KORA no computador
 
-Abre a KORA deste computador (não o site) em janela própria. O servidor liga sozinho, só em `127.0.0.1`, e desliga quando a janela fecha.
+Abre a KORA deste computador (não o site) em janela própria. O servidor liga sozinho, só em `127.0.0.1`, e desliga quando a janela fecha, a não ser que você escolha o contrário (veja "Com a janela fechada").
 
 - **Abrir:** `.venv\Scripts\pythonw.exe aplicativo\iniciador.py`, na pasta do projeto.
 - **Criar o atalho** na Área de Trabalho e no Menu Iniciar: `powershell -ExecutionPolicy Bypass -File aplicativo\atalhos.ps1`. Para tirar: o mesmo, com `-Desfazer`.
@@ -10,11 +10,28 @@ Abre a KORA deste computador (não o site) em janela própria. O servidor liga s
 - **Quem pensa pela KORA:** o botão ao lado de "Conectada" troca entre Claude, Antigravity e Gemini, só neste computador e a partir da próxima mensagem. O Claude usa o Claude Code instalado aqui, com o login e o plano do dono, e fica apagado até existir `KORA_CEREBRO_CLAUDE=sim` no `.env`. O Antigravity está em espera. Se o Claude falhar, a KORA avisa e o Gemini responde, sem repetir o que já foi feito. Fotos, resumos, pesquisa na web e busca nas notas continuam com o Gemini. A escolha fica em `%LOCALAPPDATA%\KORA\cerebro.json`.
 - **O Claude aberto:** com o Claude escolhido, o programa dele abre junto com a KORA, sem mandar nada, e fica esperando a próxima mensagem. Fecha sozinho depois de 10 minutos parado, ao trocar de cérebro ou modelo e ao fechar a janela. Depois de ler notas ou agenda, a KORA o troca por um novo, para o que foi lido não ficar na lembrança dele. As ferramentas só funcionam durante uma resposta, e sempre pela KORA.
 
+## Com a janela fechada
+
+Vem desligado. Para ligar: o botão de monitor, no alto da tela, e "Continuar ligada e me avisar". Para desligar: a mesma caixa, ou o botão direito no ícone da KORA perto do relógio do Windows. Se o ícone não aparecer, procure na setinha "^".
+
+- **Avisos:** uns 10 minutos antes de um compromisso, quando um agente termina e quando o resumo da manhã está pronto. O texto não diz o assunto, porque pode aparecer na tela bloqueada. Clicar abre a janela.
+- **Silêncio:** nada das 22h às 7h. O que terminou de noite é avisado às 7h. Se você pediu à KORA para silenciar os lembretes por um tempo, o agente e o resumo também esperam; compromisso avisa mesmo assim.
+- **Sem repetir:** o que já foi avisado fica em `%LOCALAPPDATA%\KORA\avisos-feitos.json`, em código, sem o título. Com isto ligado, a página não avisa pelo Windows a mesma coisa: ela mostra só a faixa.
+- **O seu "sim":** nada é confirmado sozinho. O que precisa de resposta espera você abrir a janela.
+- **Internet:** a agenda é relida a cada 5 minutos, fora do silêncio. O Gemini não é chamado.
+- **Computador desligado ou dormindo:** nenhum aviso.
+
+A escolha fica em `%LOCALAPPDATA%\KORA\segundo-plano.json`.
+
+## Outros detalhes
+
 A primeira abertura pede a senha da KORA. Ela e as permissões ficam em `%LOCALAPPDATA%\KORA\janela`, um perfil do Edge separado do seu. São guardadas por endereço: se a porta 8123 estiver ocupada, a KORA usa a seguinte e pede a senha de novo.
 
-Fechar a janela interrompe a tarefa que um agente estiver fazendo.
+Fechar a janela interrompe a tarefa que um agente estiver fazendo, menos com "Continuar ligada" escolhido.
 
-- `iniciador.py`: cópia única, porta, servidor e janela. Não lê o `.env`.
+- `iniciador.py`: cópia única, porta, servidor, janela e segundo plano. Não lê o `.env`.
+- `escolhas.py`: o que você escolheu para a janela fechada. `avisos.py`: o que avisar e quando. `segundo_plano.py`: as rotas dos dois.
+- `bandeja.py`: o ícone perto do relógio e os avisos do Windows.
 - `servidor.py`: a KORA, recusando pedidos que não vieram da própria tela.
-- `tela/`: os botões, a moldura do escritório, a conversa ao lado dela e a escolha do cérebro. Só o aplicativo entrega esses arquivos; o site não os tem.
+- `tela/`: os botões, a moldura do escritório, a conversa ao lado dela, a escolha do cérebro e a da janela fechada. Só o aplicativo entrega esses arquivos; o site não os tem.
 - `windows.py`: as chamadas ao Windows.

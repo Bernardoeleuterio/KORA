@@ -113,7 +113,7 @@ const agente = new AgenteNaTela(tokenDeAcesso, (quadro) => {
     bolha.appendChild(quadro);
     chat.scrollTop = chat.scrollHeight;
     return bolha;
-}, () => avisos.avisarPronto("O agente terminou a tarefa."));
+}, () => avisos.porFora || avisos.avisarPronto("O agente terminou a tarefa."));
 const oferta = new OfertaDeResumo({
     enviar(dados) {
         if (!conectado || socket.readyState !== WebSocket.OPEN) return false;

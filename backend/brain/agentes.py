@@ -444,6 +444,12 @@ def cancelar_tarefa_do_agente() -> dict:
     return cancelar()
 
 
+def fim_da_ultima() -> tuple[str, str] | None:
+    """(id, estado) da ultima tarefa, se ela ja acabou, para o aviso do Windows (ver aplicativo/avisos.py)."""
+    tarefa = _ultima
+    return (tarefa.id, tarefa.estado) if ligado() and tarefa and not tarefa.andando else None
+
+
 def cancelar() -> dict:
     tarefa = _ultima
     if tarefa is None or not tarefa.andando:

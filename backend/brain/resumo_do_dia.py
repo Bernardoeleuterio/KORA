@@ -9,7 +9,7 @@ import logging
 import re
 import threading
 import time
-from collections.abc import Callable, Hashable
+from collections.abc import Callable, Hashable, Iterable
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
@@ -99,13 +99,14 @@ def _ler_e_guardar(nome: str, dia: date, chave: Hashable) -> object:
     return valor
 
 
-def _ler_fontes(dia: date) -> tuple[dict[str, object], list[str]]:
+def _ler_fontes(dia: date, nomes: Iterable[str] = FONTES) -> tuple[dict[str, object], list[str]]:
     """O valor de cada fonte que respondeu e o nome das que faltaram. Falha nao e guardada."""
     valores: dict[str, object] = {}
     leituras: dict[str, Future] = {}
     faltou = []
     comeco = time.monotonic()
-    for nome, fonte in FONTES.items():
+    for nome in nomes:
+        fonte = FONTES[nome]
         if nome == "clima" and not clima.configurado():
             continue
         chave = (dia, fonte.versao())
@@ -123,6 +124,11 @@ def _ler_fontes(dia: date) -> tuple[dict[str, object], list[str]]:
             logger.warning("Resumo do dia sem %s (%s)", FONTES[nome].nome, type(erro).__name__)
             faltou.append(FONTES[nome].nome)
     return valores, faltou
+
+
+def compromissos_de(dia: date) -> list[dict] | None:
+    """Os compromissos do dia, da mesma leitura guardada do resumo; None se a agenda nao respondeu."""
+    return _ler_fontes(dia, ("agenda",))[0].get("agenda")
 
 
 def para_a_tela() -> dict:

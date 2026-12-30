@@ -14,6 +14,7 @@ _k.CreateEventW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.BOOL, winty
 _k.OpenEventW.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR]
 _k.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
 _k.SetEvent.argtypes = _k.CloseHandle.argtypes = [wintypes.HANDLE]
+_k.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
 _k.WaitForMultipleObjects.argtypes = [
     wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE), wintypes.BOOL, wintypes.DWORD,
 ]  # fmt: skip
@@ -22,6 +23,7 @@ _u.FindWindowExW.argtypes = [wintypes.HWND, wintypes.HWND, wintypes.LPCWSTR, win
 _u.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
 _u.EnumWindows.argtypes = [_CADA_JANELA, wintypes.LPARAM]
 _u.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+_u.AllowSetForegroundWindow.argtypes = [wintypes.DWORD]
 _u.SetPropW.argtypes = [wintypes.HWND, wintypes.LPCWSTR, wintypes.HANDLE]
 _u.GetPropW.argtypes = [wintypes.HWND, wintypes.LPCWSTR]
 _u.GetPropW.restype = wintypes.HANDLE
@@ -34,11 +36,14 @@ _u.KillTimer.argtypes = [wintypes.HWND, ctypes.c_size_t]
 _u.RegisterHotKey.argtypes = [wintypes.HWND, ctypes.c_int, wintypes.UINT, wintypes.UINT]
 _u.UnregisterHotKey.argtypes = [wintypes.HWND, ctypes.c_int]
 _u.GetMessageW.argtypes = [ctypes.POINTER(wintypes.MSG), wintypes.HWND, wintypes.UINT, wintypes.UINT]
+_u.DispatchMessageW.argtypes = [ctypes.POINTER(wintypes.MSG)]
+_u.GetForegroundWindow.restype = wintypes.HWND
 for _funcao in (_u.IsWindow, _u.IsWindowVisible, _u.IsIconic, _u.SetForegroundWindow):
     _funcao.argtypes = [wintypes.HWND]
 
 JA_EXISTE = 183
 SINCRONIZAR = 0x00100000
+MUDAR_EVENTO = 0x0002
 PARA_SEMPRE = 0xFFFFFFFF
 SO_MENSAGENS = wintypes.HWND(-3)
 WM_CLOSE, WM_TIMER, WM_HOTKEY = 0x0010, 0x0113, 0x0312
@@ -57,6 +62,28 @@ def reservar(nome: str) -> int | None:
         return trava
     _k.CloseHandle(trava)
     return None
+
+
+def criar_chamado(nome: str) -> int:
+    """Por ele, abrir a KORA de novo pelo atalho chega a copia que ja esta ligada, mesmo sem janela."""
+    return _k.CreateEventW(None, False, False, f"Local\\{nome}-abrir")
+
+
+def chamar(nome: str) -> None:
+    # Quem o dono acabou de abrir e este processo: sem isto, a janela da outra copia ficaria atras.
+    _u.AllowSetForegroundWindow(PARA_SEMPRE)
+    chamado = _k.OpenEventW(MUDAR_EVENTO, False, f"Local\\{nome}-abrir")
+    if chamado:
+        _k.SetEvent(chamado)
+        _k.CloseHandle(chamado)
+
+
+def chamaram(chamado: int) -> bool:
+    return _k.WaitForSingleObject(chamado, 0) == 0
+
+
+def soltar(alca: int) -> None:
+    _k.CloseHandle(alca)
 
 
 def criar_sinal(iniciador: int) -> int:
@@ -116,6 +143,10 @@ def aberta(janela: int) -> bool:
     return bool(_u.IsWindow(janela))
 
 
+def na_frente(janela: int) -> bool:
+    return _u.GetForegroundWindow() == janela
+
+
 def trazer(janela: int) -> None:
     if _u.IsIconic(janela):
         _u.ShowWindow(janela, 9)  # SW_RESTORE
@@ -142,8 +173,12 @@ def acompanhar(letra: str, ao_chamar, a_cada_segundo) -> None:
         while _u.GetMessageW(ctypes.byref(mensagem), None, 0, 0) > 0:
             if mensagem.message == WM_HOTKEY:
                 ao_chamar()
-            elif mensagem.message == WM_TIMER and not a_cada_segundo():
-                return
+            elif mensagem.message == WM_TIMER and mensagem.wParam == relogio:
+                if not a_cada_segundo():
+                    return
+            else:
+                # As do icone perto do relogio (ver bandeja.py).
+                _u.DispatchMessageW(ctypes.byref(mensagem))
     finally:
         _u.KillTimer(None, relogio)
         if tem_atalho:

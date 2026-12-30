@@ -121,7 +121,7 @@ def test_websocket_de_outro_site_e_recusado():
     assert enviados == [{"type": "websocket.close", "code": 1008}]
 
 
-def test_so_o_aplicativo_poe_o_escritorio_e_o_cerebro_na_tela():
+def test_so_o_aplicativo_poe_as_partes_dele_na_tela():
     original = (servidor.main.DIRETORIO_FRONTEND / "index.html").read_text(encoding="utf-8")
     cliente = TestClient(servidor.ComPartesDoAplicativo(servidor.main.app))
     for endereco in ("/", "/index.html"):
@@ -131,9 +131,9 @@ def test_so_o_aplicativo_poe_o_escritorio_e_o_cerebro_na_tela():
         assert pagina.headers["cache-control"] == "no-cache"
         linhas = pagina.text.splitlines()
         a_mais = [linha for linha in linhas if "/aplicativo/" in linha]
-        assert len(a_mais) == 4
+        assert len(a_mais) == 6
         assert [linha for linha in linhas if linha not in a_mais] == original.splitlines()
-    for parte in ("escritorio", "cerebro"):
+    for parte in ("escritorio", "cerebro", "segundo-plano"):
         for nome, tipo in (("js", "text/javascript"), ("css", "text/css")):
             arquivo = cliente.get(f"/aplicativo/{parte}.{nome}")
             assert arquivo.status_code == 200
