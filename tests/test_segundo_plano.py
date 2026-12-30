@@ -668,6 +668,13 @@ def test_parar_de_ouvir_pelo_icone_solta_o_microfone_antes_do_sinal(kora, som, n
     assert not any(item and "Parar de ouvir" in item[0] for item in kora.bandeja.itens)
 
 
+def test_parar_de_ouvir_nao_religa_o_que_ele_acabou_de_desligar_na_tela(kora, ligado):
+    kora.a_cada_segundo()
+    escolhas.guardar(escolhas.Escolhas())
+    kora.desligar_escuta()
+    assert escolhas.ler() == escolhas.Escolhas(ligado=False, ouvir=False)
+
+
 def test_sem_sinal_visivel_o_microfone_nao_liga(kora, som, monkeypatch):
     escolhas.guardar(escolhas.Escolhas(ligado=True, ouvir=True))
     kora.abertas.clear()

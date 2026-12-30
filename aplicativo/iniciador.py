@@ -371,7 +371,8 @@ class Aplicativo:
 
     def desligar_escuta(self) -> None:
         self._parar_de_ouvir()
-        self._guardar(escolhas.Escolhas(ligado=True))
+        # Se ele acabou de desligar tudo pela tela, continua desligado.
+        self._guardar(escolhas.Escolhas(ligado=escolhas.ler().ligado))
 
     def desligar_segundo_plano(self) -> None:
         """Sem janela, isto tambem encerra a KORA, no segundo seguinte."""
