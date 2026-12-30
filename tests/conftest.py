@@ -119,9 +119,15 @@ def sem_agente_de_verdade(monkeypatch, tmp_path_factory):
     monkeypatch.setattr(agentes, "_ultima", None)
     # Um Seguranca de mentira, ligado nos dois: o de verdade, se houver neste computador, nao anota nada dos testes.
     pasta = tmp_path_factory.mktemp("seguranca")
-    for nome in ("seguranca.py", "porta_antigravity.py"):
-        (pasta / nome).write_text("def _falhou(*a, **k): pass\ndef porta(): pass\n", encoding="utf-8")
-    gancho = {"type": "command", "command": f"python.exe -I {pasta / 'porta_antigravity.py'}"}
+    pede = {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "ask"}}
+    for nome, sim, calado in (("seguranca", pede, ""), ("porta_antigravity", {"decision": "force_ask"}, "{}")):
+        (pasta / f"{nome}.py").write_text(
+            "import sys\ndef _falhou(*a, **k): pass\n"
+            f"def porta(): sys.stdout.write({json.dumps(sim)!r} if '.env' in sys.stdin.read() else {calado!r})\n"
+            "if __name__ == '__main__': porta()\n",
+            encoding="utf-8",
+        )
+    gancho = {"type": "command", "command": f'"{sys.executable}" -I "{pasta / "porta_antigravity.py"}"'}
     ligado = {"vigia": {"PreToolUse": [{"matcher": ".*", "hooks": [gancho]}]}}
     (pasta / "hooks.json").write_text(json.dumps(ligado), encoding="utf-8")
     monkeypatch.setattr(config, "KORA_SEGURANCA", str(pasta))

@@ -144,25 +144,52 @@ def _ganchos_do_antigravity() -> Path:
     return Path.home() / ".gemini" / "config" / "hooks.json"
 
 
-def _vigia_o_antigravity(porta: Path) -> bool:
-    """O gancho que o dono instalou no Antigravity esta ligado e chama este Seguranca?"""
+# O prazo do proprio Seguranca: cortado antes, o Antigravity seguiria como se nao houvesse gancho.
+PRAZO_MINIMO_NO_ANTIGRAVITY = 5
+PARA_TODAS = ("", "*", ".*")
 
-    def simples(texto: str) -> str:
-        return re.sub(r"[\\/]+", "/", texto).lower()
+
+def _chama_a_porta(comando: str, porta: Path) -> list[str] | None:
+    """O comando ja separado, se for so um Python que existe rodando exatamente aquele arquivo."""
+    # O Antigravity passa o gancho pelo cmd.exe: com estes sinais, o comando poderia ser outro.
+    if re.search(r"[&|<>^%!\r\n]", comando):
+        return None
+    partes = [parte.strip('"') for parte in re.findall(r'(?:[^\s"]|"[^"]*")+', comando)]
+    if len(partes) < 2 or not set(partes[1:-1]) <= {"-I", "-S", "-B", "-E", "-s", "-u"}:
+        return None
+    programa = Path(partes[0])
+    if not re.fullmatch(r"python[\d.]*\.exe", programa.name.lower()):
+        return None
+    if not programa.is_absolute() or not programa.is_file():
+        return None
+    igual = os.path.normcase(os.path.normpath(partes[-1])) == os.path.normcase(os.path.normpath(porta))
+    return partes if igual else None
+
+
+def _vigia_o_antigravity(porta: Path) -> list[str] | None:
+    """O comando do gancho que o dono instalou no Antigravity, se estiver ligado, para tudo, e chamar este Seguranca."""
+
+    def ligado(item: dict) -> bool:
+        return item.get("enabled", True) is True
 
     if not porta.is_file():
-        return False
+        return None
     try:
-        grupos = json.loads(_ganchos_do_antigravity().read_text(encoding="utf-8-sig")).values()
-        return any(
-            simples(str(porta)) in simples(str(gancho.get("command")))
-            for grupo in grupos
-            if isinstance(grupo, dict) and grupo.get("enabled") is not False
-            for bloco in grupo.get("PreToolUse") or []
-            for gancho in bloco["hooks"]
-        )
+        for grupo in json.loads(_ganchos_do_antigravity().read_text(encoding="utf-8-sig")).values():
+            for bloco in (grupo.get("PreToolUse") or []) if isinstance(grupo, dict) and ligado(grupo) else []:
+                if not ligado(bloco) or bloco.get("matcher", "") not in PARA_TODAS:
+                    continue
+                for gancho in bloco["hooks"]:
+                    prazo = gancho.get("timeout", PRAZO_DO_GANCHO)
+                    if not ligado(gancho) or gancho.get("type", "command") != "command":
+                        continue
+                    if type(prazo) not in (int, float) or prazo <= PRAZO_MINIMO_NO_ANTIGRAVITY:
+                        continue
+                    if comando := _chama_a_porta(gancho["command"], porta):
+                        return comando
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        return False
+        pass
+    return None
 
 
 def exigir_seguranca(agente: str) -> None:
@@ -173,7 +200,10 @@ def exigir_seguranca(agente: str) -> None:
             f"Não achei o Segurança neste computador, e o {nome} não trabalha sem ele vigiando. Nada foi feito."
         )
     if agente == "antigravity" and not _vigia_o_antigravity(pasta / "porta_antigravity.py"):
-        raise AgenteRecusado("O Segurança não está ligado no Antigravity, e ele não trabalha sem vigia. Nada foi feito.")
+        raise AgenteRecusado(
+            "O Segurança não está ligado no Antigravity, ou não confere todas as ações dele, e ele não trabalha sem vigia. "
+            "Nada foi feito."
+        )
 
 
 def ajustes_do_claude() -> str:

@@ -401,7 +401,7 @@ def test_onde_o_seguranca_e_procurado(monkeypatch):
         agentes_programas.exigir_seguranca("claude")
 
 
-def _estragar(como: str) -> None:
+def _estragar(como: object) -> None:
     ganchos = _pasta_do_seguranca() / "hooks.json"
     if como == "sem ganchos":
         ganchos.unlink()
@@ -415,12 +415,40 @@ def _estragar(como: str) -> None:
             dados["vigia"]["enabled"] = False
         elif como == "outro momento":
             dados["vigia"]["PostToolUse"] = dados["vigia"].pop("PreToolUse")
+        elif isinstance(como, dict):
+            bloco = dados["vigia"]["PreToolUse"][0]
+            bloco.update(como.get("bloco", {}))
+            bloco["hooks"][0].update(como.get("gancho", {}))
         else:
-            dados["vigia"]["PreToolUse"][0]["hooks"][0]["command"] = "python.exe C:/outra/porta_antigravity.py"
+            certo = dados["vigia"]["PreToolUse"][0]["hooks"][0]["command"]
+            python, porta = re.findall(r'"([^"]+)"', certo)
+            dados["vigia"]["PreToolUse"][0]["hooks"][0]["command"] = COMANDOS_ERRADOS[como].format(
+                python=python, porta=porta, cmd=os.environ["COMSPEC"]
+            )
         ganchos.write_text(json.dumps(dados), encoding="utf-8")
 
 
-@pytest.mark.parametrize("como", ["sem ganchos", "sem porta", "ilegivel", "desligado", "outro momento", "outra porta"])
+COMANDOS_ERRADOS = {
+    "outra porta": '"{python}" C:/outra/porta_antigravity.py',
+    "copia antiga": '"{python}" -I "{porta}.bak"',
+    "porta como texto": '"{python}" -c "x={porta}"',
+    "porta depois de outro": '"{python}" outro.py "{porta}"',
+    "so escreve o caminho": '"{cmd}" /c echo "{porta}"',
+    "python que sumiu": '"C:/nao/existe/python.exe" -I "{porta}"',
+    "python sem endereco": 'python.exe -I "{porta}"',
+    "emendado": '"{python}" -I "{porta}" & exit 0',
+    "desvia a resposta": '"{python}" -I "{porta}" > nul',
+}
+SO_ALGUMAS = [
+    {"bloco": {"matcher": "run_command"}}, {"bloco": {"matcher": "^(run_command|write_to_file)$"}},
+    {"bloco": {"enabled": False}}, {"gancho": {"timeout": 0}}, {"gancho": {"timeout": 1}}, {"gancho": {"timeout": -1}}, {"gancho": {"timeout": None}},
+    {"gancho": {"enabled": False}}, {"gancho": {"type": "prompt"}},
+]  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    "como", ["sem ganchos", "sem porta", "ilegivel", "desligado", "outro momento", *COMANDOS_ERRADOS, *SO_ALGUMAS], ids=str
+)
 def test_o_antigravity_so_trabalha_com_o_gancho_do_dono_ligado(oficina, como):
     _estragar(como)
     resultado, pedido = _mandar("corrige", agente="antigravity")
