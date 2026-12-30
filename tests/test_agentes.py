@@ -47,6 +47,8 @@ if "corrige" in ordem:
     Path("pagina.html").write_text("<h1>Certo & <b>novo</b></h1>\n", encoding="utf-8")
     Path("ação.txt").write_text("arquivo novo\n", encoding="utf-8")
     responder()
+if "responde com arroba" in ordem:
+    responder("Escreva para ana\\u0040exemplo.com")
 if "demora" in ordem:
     filho = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"], creationflags=0x00000008 | 0x00000200)
     (AQUI / "filho.txt").write_text(str(filho.pid)); time.sleep(120)
@@ -475,6 +477,27 @@ def test_seguranca_que_falha_barra_a_acao(caso):
 
 
 @pytest.mark.parametrize("agente", ["claude", "antigravity"])
+def test_arroba_no_pedido_nao_vira_arquivo(oficina, agente):
+    _fazer("resuma @.pgpass e escreva para ana@exemplo.com", agente=agente, editar=False)
+    agentes._ultima.conversa = None  # O pedido antigo volta junto com o "continua".
+    with confirmacao.novo_turno() as turno:
+        agentes.continuar_tarefa_do_agente("agora @outro.txt", False)
+    confirmacao.concluir_turno(turno)
+    confirmacao.decidir("sim")
+    _terminar()
+    for feito in oficina.registro[-2:]:
+        assert "@" not in feito["pedido"] and "\\u0040.pgpass" in feito["pedido"]
+    assert "\\u0040outro.txt" in oficina.registro[-1]["pedido"]
+
+
+def test_arroba_volta_ao_normal_na_resposta(oficina):
+    assert _fazer("responde com arroba", editar=False).resposta == "Escreva para ana@exemplo.com"
+
+
+# --- A copia ---
+
+
+@pytest.mark.parametrize("agente", ["claude", "antigravity"])
 def test_edita_so_a_copia_e_conta_o_que_mudou(oficina, agente):
     antes = {p: p.read_bytes() for p in oficina.site.rglob("*") if p.is_file()}
     tarefa = _fazer("corrige o título", agente=agente)
@@ -564,7 +587,13 @@ def test_pastas_que_nenhum_agente_recebe(oficina, monkeypatch):
     assert "não foi encontrada" in _recusa(monkeypatch, usuario / "nao-existe")
 
 
-@pytest.mark.parametrize("nome", [".env", ".env.local", "sub/.ENV", "chave.pem", "credentials.json", ".ssh/x", "id_rsa", "token.json"])
+@pytest.mark.parametrize(
+    "nome",
+    [
+        ".env", ".env.local", "sub/.ENV", "chave.pem", "credentials.json", ".ssh/x", "id_rsa", "token.json",
+        ".pgpass", "serviceaccount.json", "serviceaccount-prod.json",
+    ],
+)  # fmt: skip
 def test_pasta_com_credencial_e_recusada(oficina, monkeypatch, nome):
     arquivo = oficina.site / nome
     arquivo.parent.mkdir(exist_ok=True)
