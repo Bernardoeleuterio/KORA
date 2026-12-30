@@ -20,11 +20,13 @@ from pathlib import Path
 RAIZ = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RAIZ))
 
-from aplicativo import escolhas, windows  # noqa: E402
+from aplicativo import escolhas, ouvido, windows  # noqa: E402
 from aplicativo.bandeja import Bandeja  # noqa: E402
 
 PASTA = escolhas.pasta()
 ICONE = RAIZ / "aplicativo" / "kora.ico"
+# O mesmo, com uma bola vermelha: o microfone esta ligado.
+ICONE_OUVINDO = RAIZ / "aplicativo" / "kora-ouvindo.ico"
 # A senha e as permissoes ficam guardadas por endereco, entao a porta e sempre a mesma, se estiver livre.
 PORTAS = range(8123, 8133)
 LETRA = "K"
@@ -41,6 +43,9 @@ SEGUNDOS_ENTRE_QUEDAS = 10 * 60
 SEGUNDOS_DE_CADA_AVISO = 8
 SEM_JANELA = "--sem-janela"
 LIGADA = "KORA: ligada também com a janela fechada"
+OUVINDO = "KORA: microfone ligado, esperando “Ei, Cora”"
+# A tela ve isto no endereco e comeca a conversa por voz (ver tela/segundo-plano.js).
+CHAMADA = "#ei-cora"
 FALTA_MODULO = re.compile(r"ModuleNotFoundError: No module named '([\w.]+)'")
 
 
@@ -164,11 +169,13 @@ def achar_edge() -> Path:
     raise NaoAbriu("Não achei o Microsoft Edge, que desenha a janela da KORA.")
 
 
-def comando_da_janela(edge: Path, porta: int, perfil: Path) -> list[str]:
+def comando_da_janela(edge: Path, porta: int, perfil: Path, chamada: bool = False) -> list[str]:
+    # Aberta pela voz, nao houve clique, e sem isto o Edge calaria a KORA.
+    com_som = ["--autoplay-policy=no-user-gesture-required"] if chamada else []
     return [
         str(edge),
         # localhost, e nao 127.0.0.1: o Face ID e a digital so aceitam um nome.
-        f"--app=http://localhost:{porta}/",
+        f"--app=http://localhost:{porta}/{CHAMADA if chamada else ''}",
         f"--user-data-dir={perfil}",
         # Sem isto, o Edge entra sozinho na conta Microsoft do Windows.
         "--disable-features=msImplicitSignin,msEdgeImplicitSignin",
@@ -177,12 +184,13 @@ def comando_da_janela(edge: Path, porta: int, perfil: Path) -> list[str]:
         "--no-default-browser-check",
         "--disable-background-mode",
         "--window-size=1280,820",
+        *com_som,
     ]
 
 
-def abrir_janela(porta: int, perfil: Path) -> int:
+def abrir_janela(porta: int, perfil: Path, chamada: bool = False) -> int:
     antes = windows.janelas_do_perfil(str(perfil))
-    subprocess.Popen(comando_da_janela(achar_edge(), porta, perfil), stderr=subprocess.DEVNULL)
+    subprocess.Popen(comando_da_janela(achar_edge(), porta, perfil, chamada), stderr=subprocess.DEVNULL)
     limite = time.monotonic() + SEGUNDOS_PARA_JANELA
     while time.monotonic() < limite:
         if novas := windows.janelas_do_perfil(str(perfil)) - antes:
@@ -218,6 +226,8 @@ class Aplicativo:
         self.servidor: Servidor | None = None
         self.janela: int | None = None
         self.bandeja: Bandeja | None = None
+        self.ouvido = ouvido.Ouvido()
+        self.mostra_ouvindo = False
         self.avisos: queue.SimpleQueue[dict] = queue.SimpleQueue()
         self.situacao = "fechada"
         self.fim = threading.Event()
@@ -243,6 +253,7 @@ class Aplicativo:
             windows.acompanhar(LETRA, self.abrir, self.a_cada_segundo)
         finally:
             self.fim.set()
+            self.ouvido.desligar()
             if self.bandeja:
                 self.bandeja.fechar()
             if self.servidor:
@@ -251,15 +262,17 @@ class Aplicativo:
 
     # --- A janela ---
 
-    def _mostrar_janela(self) -> None:
+    def _mostrar_janela(self, chamada: bool = False) -> None:
+        # A janela tem o microfone dela: os dois nunca ficam abertos juntos.
+        self._parar_de_ouvir()
         if not self.janela or not windows.aberta(self.janela):
-            self.janela = abrir_janela(self.servidor.porta, self.perfil)
+            self.janela = abrir_janela(self.servidor.porta, self.perfil, chamada)
         windows.trazer(self.janela)
 
-    def abrir(self) -> None:
+    def abrir(self, chamada: bool = False) -> None:
         """Pelo atalho, pelo teclado, pelo icone ou por um aviso. Se nao der, a KORA continua ligada."""
         try:
-            self._mostrar_janela()
+            self._mostrar_janela(chamada)
         except NaoAbriu as erro:
             windows.avisar(str(erro))
 
@@ -277,7 +290,8 @@ class Aplicativo:
         """False encerra a KORA: sem janela, ela so continua se o dono escolheu isso."""
         tinha_janela = self.janela is not None
         self._ver_janela()
-        ligado = escolhas.ler().ligado
+        escolhido = escolhas.ler()
+        ligado = escolhido.ligado
         if self.fim.is_set() or not (self.janela or ligado):
             return False
         self._arrumar_icone(ligado)
@@ -287,6 +301,9 @@ class Aplicativo:
             self.abrir()
         elif tinha_janela and not self.janela:
             self._contar_que_ficou()
+        if self.ouvido.chamaram():
+            self.abrir(chamada=True)
+        self._arrumar_escuta(escolhido.ouvir and not self.janela)
         self._mostrar_avisos()
         return True
 
@@ -308,21 +325,54 @@ class Aplicativo:
 
     def _arrumar_icone(self, ligado: bool) -> None:
         if ligado and not self.bandeja:
-            itens = [
-                ("Abrir a KORA", self.abrir),
-                None,
-                ("Desligar os avisos e o segundo plano", self.desligar_segundo_plano),
-                ("Fechar a KORA", self.fechar),
-            ]
-            self.bandeja = Bandeja(ICONE, LIGADA, self.abrir, itens)
+            self.bandeja = Bandeja(ICONE, LIGADA, self.abrir, self._itens())
         elif self.bandeja and not ligado:
+            self._parar_de_ouvir()
             self.bandeja.fechar()
             self.bandeja = None
 
+    def _itens(self) -> list:
+        parar = [("Parar de ouvir “Ei, Cora”", self.desligar_escuta)] if self.mostra_ouvindo else []
+        return [
+            ("Abrir a KORA", self.abrir),
+            *parar,
+            None,
+            ("Desligar os avisos e o segundo plano", self.desligar_segundo_plano),
+            ("Fechar a KORA", self.fechar),
+        ]
+
+    def _arrumar_escuta(self, ouvir: bool) -> None:
+        if ouvir and self.ouvido.pode_ligar():
+            # O sinal vem antes do microfone: se o Windows nao mostrar o icone, ela nao ouve.
+            if self._mostrar_ouvindo(True):
+                self.ouvido.ligar()
+        elif not ouvir or not self.ouvido.ligado:
+            self._parar_de_ouvir()
+
+    def _parar_de_ouvir(self) -> None:
+        # E some depois dele: enquanto o microfone nao for solto, o sinal fica.
+        if self.ouvido.desligar() and self.mostra_ouvindo:
+            self._mostrar_ouvindo(False)
+
+    def _mostrar_ouvindo(self, ouvindo: bool) -> bool:
+        if not self.bandeja:
+            return False
+        self.mostra_ouvindo = ouvindo
+        mostrou = self.bandeja.mudar(OUVINDO, ICONE_OUVINDO) if ouvindo else self.bandeja.mudar(LIGADA, ICONE)
+        self.bandeja.itens = self._itens()
+        return mostrou
+
+    def desligar_escuta(self) -> None:
+        self._parar_de_ouvir()
+        self._guardar(escolhas.Escolhas(ligado=True))
+
     def desligar_segundo_plano(self) -> None:
         """Sem janela, isto tambem encerra a KORA, no segundo seguinte."""
+        self._guardar(escolhas.Escolhas())
+
+    def _guardar(self, novas: escolhas.Escolhas) -> None:
         try:
-            escolhas.guardar(escolhas.Escolhas())
+            escolhas.guardar(novas)
         except OSError:
             windows.avisar("Não consegui guardar a escolha. Vou fechar a KORA para ela não ficar ligada.")
             self.fechar()

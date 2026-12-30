@@ -28,6 +28,8 @@ def pasta() -> Path:
 class Escolhas:
     # Continuar ligada, com avisos, depois que a janela fecha.
     ligado: bool = False
+    # Esperar o "Ei, Cora" com a janela fechada (ver ouvido.py). So vale com `ligado`.
+    ouvir: bool = False
 
 
 def _insistir(tarefa: Callable):
@@ -59,7 +61,9 @@ def guardar_json(nome: str, dados: dict) -> None:
 
 
 def ler() -> Escolhas:
-    return Escolhas(ler_json(ARQUIVO).get("ligado") is True)
+    dados = ler_json(ARQUIVO)
+    ligado = dados.get("ligado") is True
+    return Escolhas(ligado, ligado and dados.get("ouvir") is True)
 
 
 def guardar(escolhas: Escolhas) -> None:

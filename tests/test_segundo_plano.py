@@ -2,9 +2,11 @@
 
 import ctypes
 import json
+import queue
 import re
 import sys
 import threading
+import time
 from datetime import datetime
 from types import SimpleNamespace
 
@@ -14,7 +16,7 @@ from fastapi.testclient import TestClient
 if sys.platform != "win32":
     pytest.skip("o aplicativo so existe no Windows", allow_module_level=True)
 
-from aplicativo import avisos, bandeja, escolhas, iniciador, segundo_plano, servidor, windows  # noqa: E402
+from aplicativo import avisos, bandeja, escolhas, iniciador, ouvido, segundo_plano, servidor, windows  # noqa: E402
 from backend import config  # noqa: E402
 from backend.brain import agentes, confirmacao, resumo_do_dia, silencio  # noqa: E402
 from test_aplicativo import ambiente_falso, porta_qualquer  # noqa: E402, F401
@@ -98,7 +100,7 @@ def tarefa(monkeypatch, estado: str, id_: str = "abc") -> None:
 
 
 def test_nasce_desligado_e_so_um_sim_exato_liga():
-    assert escolhas.ler() == escolhas.Escolhas(ligado=False)
+    assert escolhas.ler() == escolhas.Escolhas(ligado=False, ouvir=False)
     arquivo = escolhas.pasta() / escolhas.ARQUIVO
     arquivo.parent.mkdir(parents=True)
     for estranho in ("", "[]", "{", '{"ligado": "sim"}', '{"ligado": 1}', '{"outra": true}'):
@@ -384,7 +386,9 @@ def kora(monkeypatch, tmp_path):
     monkeypatch.setattr(escolhas, "em_silencio", lambda: False)
     monkeypatch.setattr(iniciador, "Servidor", ServidorFalso)
 
-    def abrir(porta, perfil):
+    def abrir(porta, perfil, chamada=False):
+        assert not app.ouvido.ligado, "a janela abriu com o microfone da escuta ainda ligado"
+        app.chamadas.append(chamada)
         abertas.add(len(abertas) + 100)
         return max(abertas)
 
@@ -392,8 +396,10 @@ def kora(monkeypatch, tmp_path):
     app = iniciador.Aplicativo(f"KORA-teste-{tmp_path.name}", tmp_path)
     app.servidor = ServidorFalso()
     app.abertas = abertas
+    app.chamadas = []
     app._mostrar_janela()
     yield app
+    app.ouvido.desligar()
     if app.bandeja:
         app.bandeja.fechar()
     windows.soltar(app.chamado)
@@ -538,3 +544,162 @@ def test_do_iniciador_ao_servidor_real_o_segredo_vale(ambiente_falso, ligado):  
     finally:
         kora.desligar()
 
+
+
+# --- "Ei, Cora" com a janela fechada: microfone e detector de mentira ---
+
+
+@pytest.fixture
+def som(monkeypatch):
+    """O microfone falso guarda o que aconteceu; o detector falso reconhece um pedaco combinado."""
+    feito = SimpleNamespace(fila=queue.SimpleQueue(), abertos=0, historia=[], falhar=False, sinal=lambda: True)
+
+    class MicrofoneFalso:
+        def __init__(self):
+            if feito.falhar:
+                raise OSError("sem microfone")
+            assert feito.sinal(), "o microfone abriu antes do sinal"
+            feito.abertos += 1
+            feito.historia.append("abriu")
+            self.aberto = True
+
+        def pedaco(self):
+            try:
+                return feito.fila.get(timeout=0.02)
+            except queue.Empty:
+                return b"silencio"
+
+        def fechar(self):
+            if self.aberto:
+                self.aberto = False
+                feito.abertos -= 1
+                feito.historia.append("fechou")
+
+    detector = SimpleNamespace(ouviu=lambda pedaco: pedaco == b"ei cora")
+    monkeypatch.setattr(ouvido, "PREPARAR", lambda: (MicrofoneFalso(), detector))
+    return feito
+
+
+def esperar(condicao) -> None:
+    limite = time.monotonic() + 5
+    while not condicao():
+        assert time.monotonic() < limite, "demorou demais"
+        time.sleep(0.01)
+
+
+def dica(nada_na_tela) -> str:
+    return next(i[2] for i in reversed(nada_na_tela.icones) if i[1] & bandeja.COM_DICA)
+
+
+def test_sem_detector_escolhido_nada_liga_nem_guardado_no_arquivo(cliente, kora, nada_na_tela):
+    assert ouvido.PREPARAR is None
+    resposta = cliente.post(segundo_plano.ROTA, json={"ligado": True, "ouvir": True}, headers=SENHA)
+    assert resposta.status_code == 409
+    assert resposta.json()["detail"] == cliente.get(segundo_plano.ROTA, headers=SENHA).json()["sem_ouvir"] != ""
+    escolhas.guardar(escolhas.Escolhas(ligado=True, ouvir=True))
+    kora.abertas.clear()
+    assert kora.a_cada_segundo()
+    assert not kora.ouvido.ligado
+    assert dica(nada_na_tela) == iniciador.LIGADA
+
+
+def test_ouvir_so_vale_com_o_segundo_plano(cliente, som):
+    ligar = {"ligado": True, "ouvir": True}
+    assert cliente.post(segundo_plano.ROTA, json=ligar, headers=SENHA).json() == {**ligar, "sem_ouvir": ""}
+    cliente.post(segundo_plano.ROTA, json={"ligado": False, "ouvir": True}, headers=SENHA)
+    assert escolhas.ler() == escolhas.Escolhas(False, False)
+
+
+def test_o_nome_abre_a_janela_com_o_microfone_ja_solto(kora, som, nada_na_tela):
+    escolhas.guardar(escolhas.Escolhas(ligado=True, ouvir=True))
+    som.sinal = lambda: dica(nada_na_tela) == iniciador.OUVINDO
+    # Com a janela aberta, quem ouve e ela.
+    assert kora.a_cada_segundo()
+    assert som.historia == []
+    kora.abertas.clear()
+    assert kora.a_cada_segundo()
+    esperar(lambda: som.abertos == 1)
+    som.fila.put(b"outra conversa")
+    kora.a_cada_segundo()
+    assert kora.chamadas == [False]
+    som.fila.put(b"ei cora")
+    esperar(lambda: som.abertos == 0)
+    kora.a_cada_segundo()
+    assert kora.chamadas == [False, True]
+    assert dica(nada_na_tela) == iniciador.LIGADA
+    kora.a_cada_segundo()
+    assert som.historia == ["abriu", "fechou"]
+    # Fechou de novo: volta a esperar o nome.
+    kora.abertas.clear()
+    kora.a_cada_segundo()
+    esperar(lambda: som.abertos == 1)
+
+
+def test_parar_de_ouvir_pelo_icone_solta_o_microfone_antes_do_sinal(kora, som, nada_na_tela):
+    escolhas.guardar(escolhas.Escolhas(ligado=True, ouvir=True))
+    kora.abertas.clear()
+    kora.a_cada_segundo()
+    esperar(lambda: som.abertos == 1)
+    parar = next(item for item in kora.bandeja.itens if item and "Parar de ouvir" in item[0])
+    original = kora.bandeja.mudar
+    kora.bandeja.mudar = lambda *a: som.historia.append("sinal apagado") or original(*a)
+    parar[1]()
+    assert som.historia == ["abriu", "fechou", "sinal apagado"]
+    assert escolhas.ler() == escolhas.Escolhas(ligado=True, ouvir=False)
+    assert kora.a_cada_segundo()
+    assert som.abertos == 0
+    assert not any(item and "Parar de ouvir" in item[0] for item in kora.bandeja.itens)
+
+
+def test_sem_sinal_visivel_o_microfone_nao_liga(kora, som, monkeypatch):
+    escolhas.guardar(escolhas.Escolhas(ligado=True, ouvir=True))
+    kora.abertas.clear()
+    monkeypatch.setattr(bandeja, "_s", SimpleNamespace(Shell_NotifyIconW=lambda *_: False))
+    assert kora.a_cada_segundo()
+    assert som.historia == []
+
+
+def test_microfone_ocupado_nao_derruba_e_tenta_depois(kora, som, nada_na_tela):
+    escolhas.guardar(escolhas.Escolhas(ligado=True, ouvir=True))
+    som.falhar = True
+    kora.abertas.clear()
+    assert kora.a_cada_segundo()
+    esperar(lambda: not kora.ouvido.ligado)
+    assert kora.a_cada_segundo()
+    assert dica(nada_na_tela) == iniciador.LIGADA
+    som.falhar = False
+    assert kora.a_cada_segundo()
+    assert som.historia == []
+    kora.ouvido._tentar_depois_de = 0
+    kora.a_cada_segundo()
+    esperar(lambda: som.abertos == 1)
+
+
+def test_a_escuta_nao_grava_o_som_nem_o_poe_no_registro(som, monkeypatch, caplog, tmp_path):
+    antes = set(tmp_path.rglob("*"))
+    monkeypatch.setattr("builtins.open", lambda *a, **k: pytest.fail("a escuta abriu um arquivo"))
+
+    def quebrar(pedaco):
+        raise ValueError(f"{pedaco!r}")
+
+    microfone = ouvido.PREPARAR()[0]
+    monkeypatch.setattr(ouvido, "PREPARAR", lambda: (microfone, SimpleNamespace(ouviu=quebrar)))
+    som.fila.put(b"segredo falado")
+    escuta = ouvido.Ouvido()
+    escuta.ligar()
+    esperar(lambda: not escuta.ligado)
+    monkeypatch.undo()
+    assert "ValueError" in caplog.text
+    assert "segredo" not in caplog.text
+    assert som.abertos == 0
+    assert set(tmp_path.rglob("*")) == antes
+
+
+def test_a_janela_chamada_pela_voz_sabe_disso(tmp_path):
+    comum = iniciador.comando_da_janela(tmp_path, 8123, tmp_path)
+    pela_voz = iniciador.comando_da_janela(tmp_path, 8123, tmp_path, chamada=True)
+    assert set(pela_voz) - set(comum) == {
+        "--app=http://localhost:8123/#ei-cora", "--autoplay-policy=no-user-gesture-required",
+    }  # fmt: skip
+    roteiro = (servidor.TELA / "segundo-plano.js").read_text(encoding="utf-8")
+    assert f'CHAMADA = "{iniciador.CHAMADA}"' in roteiro

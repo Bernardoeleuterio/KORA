@@ -23,6 +23,27 @@ Vem desligado. Para ligar: o botão de monitor, no alto da tela, e "Continuar li
 
 A escolha fica em `%LOCALAPPDATA%\KORA\segundo-plano.json`.
 
+### "Ei, Cora" com a janela fechada
+
+**Ainda não funciona: falta escolher o detector.** A opção aparece apagada na tela, e nada abre o microfone. O resto está pronto e testado com microfone e detector falsos:
+
+- só escuta com a janela fechada, com "Continuar ligada" e com esta opção ligada;
+- o ícone perto do relógio ganha uma bola vermelha antes de o microfone abrir, e só a perde depois de ele fechar. Se o Windows não mostrar o ícone, ela não escuta;
+- o som é conferido na memória, aqui no computador, e jogado fora; nada vai para o disco nem para a internet;
+- ouvido o nome, o microfone é solto, a janela abre e a conversa por voz começa. Dali em diante vale o de sempre: quem transforma a voz em texto é o serviço do Edge, pela internet;
+- para parar: a caixa na tela ou o botão direito no ícone.
+
+O que foi estudado (29/12/2026):
+
+| Opção | Baixar | Licença | Contra |
+| --- | --- | --- | --- |
+| Vosk, com o modelo pequeno de português | 14 MB (`pypi.org/project/vosk`) + 31 MB (`alphacephei.com/vosk/models`) | Apache 2.0 | perto de 300 MB de memória, segundo o site; sem versão nova desde 2022; é preciso testar se conhece "Cora" |
+| Modelo pequeno treinado só para o nome (livekit-wakeword ou openWakeWord) | uns poucos MB no uso; cerca de 4 GB para treinar | Apache 2.0 no código; os modelos prontos do openWakeWord proíbem uso comercial | treinar pede placa de vídeo e, no livekit, conta na nuvem |
+| Reconhecedor do próprio Windows 11 | nada: o de português já vem com o idioma | do Windows | a Microsoft só o permite a aplicativos empacotados e assinados (MSIX), e a KORA não é um |
+| Porcupine | biblioteca e chave | paga | o plano grátis acabou em 30/06/2026, segundo relato de usuário |
+
+Para ligar um detector: uma função em `ouvido.PREPARAR` que devolva o microfone e o detector.
+
 ## Outros detalhes
 
 A primeira abertura pede a senha da KORA. Ela e as permissões ficam em `%LOCALAPPDATA%\KORA\janela`, um perfil do Edge separado do seu. São guardadas por endereço: se a porta 8123 estiver ocupada, a KORA usa a seguinte e pede a senha de novo.
@@ -31,6 +52,7 @@ Fechar a janela interrompe a tarefa que um agente estiver fazendo, menos com "Co
 
 - `iniciador.py`: cópia única, porta, servidor, janela e segundo plano. Não lê o `.env`.
 - `escolhas.py`: o que você escolheu para a janela fechada. `avisos.py`: o que avisar e quando. `segundo_plano.py`: as rotas dos dois.
+- `ouvido.py`: a espera pelo "Ei, Cora", ainda sem detector.
 - `bandeja.py`: o ícone perto do relógio e os avisos do Windows.
 - `servidor.py`: a KORA, recusando pedidos que não vieram da própria tela.
 - `tela/`: os botões, a moldura do escritório, a conversa ao lado dela, a escolha do cérebro e a da janela fechada. Só o aplicativo entrega esses arquivos; o site não os tem.

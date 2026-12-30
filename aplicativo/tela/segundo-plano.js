@@ -3,6 +3,10 @@
 
 class SegundoPlano {
     static ROTA = "/aplicativo/segundo-plano";
+    // Como o iniciador conta que ele chamou pela voz (ver ../iniciador.py).
+    static CHAMADA = "#ei-cora";
+    // Se ele ainda precisar digitar a senha, o microfone nao abre sozinho muito depois.
+    static ESPERA_DA_CHAMADA_MS = 60 * 1000;
 
     constructor() {
         this.dados = null;
@@ -26,9 +30,17 @@ class SegundoPlano {
         document.addEventListener("pointerdown", (evento) => this.painel.open && !this.caixa.contains(evento.target) && this.fechar(false));
         const conexao = document.getElementById("status-conexao");
         // So depois de conectar a senha esta certa.
-        new MutationObserver(() => conexao.classList.contains("conectando") || this.conferir()).observe(conexao, {
-            attributes: true, attributeFilter: ["class"],
-        });
+        new MutationObserver(() => {
+            if (conexao.classList.contains("conectando")) return;
+            this.conferir();
+            this._atenderChamada();
+        }).observe(conexao, { attributes: true, attributeFilter: ["class"] });
+        this.chamadaAte = 0;
+        if (window.location.hash === SegundoPlano.CHAMADA) {
+            this.chamadaAte = Date.now() + SegundoPlano.ESPERA_DA_CHAMADA_MS;
+            // Recarregar a pagina nao pode abrir o microfone de novo.
+            history.replaceState(null, "", window.location.pathname);
+        }
         // Desligado pelo icone com a janela aberta: ela percebe quando volta para a frente.
         window.addEventListener("focus", () => this.conferir());
         this.conferir();
@@ -38,11 +50,11 @@ class SegundoPlano {
         // <dialog>: com ele aberto, o Esc nao fecha o escritorio (ver escritorio.js).
         const painel = this._criar("dialog", "segundo-plano-painel");
         painel.setAttribute("aria-label", "Com a janela fechada");
-        this.ligado = this._criar("input");
-        this.ligado.type = "checkbox";
-        this.ligado.addEventListener("change", () => this.escolher({ ligado: this.ligado.checked }));
         const linha = this._criar("label");
-        linha.append(this.ligado, this._criar("span", "", "Continuar ligada e me avisar"));
+        this.ligado = this._caixa(linha, "Continuar ligada e me avisar");
+        const linhaOuvir = this._criar("label");
+        this.ouvir = this._caixa(linhaOuvir, "Ouvir “Ei, Cora”");
+        this.sobreOuvir = this._criar("p");
         this.erro = this._criar("p", "segundo-plano-erro");
         this.erro.setAttribute("role", "status");
         painel.append(
@@ -51,9 +63,28 @@ class SegundoPlano {
             this._criar("p", "", "Avisa uns 10 minutos antes de um compromisso, quando um agente termina e quando o resumo da manhã está pronto. O aviso não diz o assunto."),
             this._criar("p", "", "Das 22h às 7h, nenhum aviso. O que precisa do seu “sim” espera você abrir a janela."),
             this._criar("p", "", "Ligada, fica um ícone da KORA perto do relógio do Windows, às vezes atrás da setinha. Por ele você abre, desliga ou fecha."),
+            linhaOuvir,
+            this.sobreOuvir,
             this.erro
         );
         return painel;
+    }
+
+    _caixa(linha, texto) {
+        const caixa = this._criar("input");
+        caixa.type = "checkbox";
+        caixa.addEventListener("change", () =>
+            this.escolher({ ligado: this.ligado.checked, ouvir: this.ligado.checked && this.ouvir.checked })
+        );
+        linha.append(caixa, this._criar("span", "", texto));
+        return caixa;
+    }
+
+    // "Ei, Cora" com a janela fechada: ela abriu, e a conversa por voz de sempre comeca.
+    _atenderChamada() {
+        if (Date.now() >= this.chamadaAte) return;
+        this.chamadaAte = 0;
+        if (!conversa.ativa) document.getElementById("ligacao-botao").click();
     }
 
     async _pedir(corpo) {
@@ -95,6 +126,11 @@ class SegundoPlano {
         this.dados = dados;
         this.caixa.hidden = false;
         this.ligado.checked = dados.ligado;
+        this.ouvir.checked = dados.ouvir;
+        this.ouvir.disabled = !dados.ligado || Boolean(dados.sem_ouvir);
+        this.sobreOuvir.textContent =
+            dados.sem_ouvir ||
+            "O microfone fica ligado enquanto a janela estiver fechada, e o ícone ganha uma bola vermelha. O som é conferido aqui no computador, sem gravar nem enviar. Depois do nome, a conversa usa o serviço de voz do Edge, pela internet, como hoje.";
         this.botao.classList.toggle("ligado", dados.ligado);
         this.botao.title = dados.ligado ? "Com a janela fechada, continuo ligada e aviso você" : "Com a janela fechada, eu desligo";
         this.botao.setAttribute("aria-label", `${this.botao.title}. Mudar`);

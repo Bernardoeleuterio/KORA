@@ -10,7 +10,7 @@ from typing import Literal
 from fastapi import Depends, FastAPI, Header, HTTPException, status
 from pydantic import BaseModel, StrictBool
 
-from aplicativo import avisos, escolhas
+from aplicativo import avisos, escolhas, ouvido
 from backend import main
 
 ROTA = "/aplicativo/segundo-plano"
@@ -23,6 +23,7 @@ app = FastAPI(openapi_url=None)
 
 class Escolha(BaseModel):
     ligado: StrictBool
+    ouvir: StrictBool = False
 
 
 class Janela(BaseModel):
@@ -30,7 +31,8 @@ class Janela(BaseModel):
 
 
 def _para_tela() -> dict:
-    return {"ligado": escolhas.ler().ligado}
+    escolhido = escolhas.ler()
+    return {"ligado": escolhido.ligado, "ouvir": escolhido.ouvir, "sem_ouvir": ouvido.indisponivel()}
 
 
 @app.get(ROTA, dependencies=[Depends(main.exigir_token_http)])
@@ -41,8 +43,10 @@ def ver() -> dict:
 @app.post(ROTA, dependencies=[Depends(main.exigir_token_http)])
 def escolher(escolha: Escolha) -> dict:
     """O iniciador ve a mudanca no arquivo, em ate um segundo."""
+    if escolha.ouvir and (motivo := ouvido.indisponivel()):
+        raise HTTPException(status.HTTP_409_CONFLICT, motivo)
     try:
-        escolhas.guardar(escolhas.Escolhas(escolha.ligado))
+        escolhas.guardar(escolhas.Escolhas(escolha.ligado, escolha.ligado and escolha.ouvir))
     except OSError as erro:
         raise HTTPException(
             status.HTTP_500_INTERNAL_SERVER_ERROR, "Não consegui guardar a escolha neste computador."

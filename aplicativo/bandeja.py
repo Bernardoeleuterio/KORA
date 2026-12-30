@@ -101,17 +101,20 @@ class Bandeja:
     def _mandar(self, acao: int, dados: Dados) -> bool:
         return bool(_s.Shell_NotifyIconW(acao, ctypes.byref(dados)))
 
-    def _por(self) -> None:
-        self._mandar(POR, self._dados(COM_MENSAGEM | COM_ICONE | COM_DICA, dica=self.dica))
+    def _por(self) -> bool:
+        return self._mandar(POR, self._dados(COM_MENSAGEM | COM_ICONE | COM_DICA, dica=self.dica))
 
-    def mudar(self, dica: str, icone: Path | None = None) -> None:
+    def mudar(self, dica: str, icone: Path) -> bool:
+        """True se o Windows esta mostrando o novo."""
+        novo = self._carregar(icone)
+        if not novo:
+            return False
         self.dica = dica
-        antigo = None
-        if icone and (novo := self._carregar(icone)):
-            antigo, self.icone = self.icone, novo
-        self._mandar(MUDAR, self._dados(COM_ICONE | COM_DICA, dica=dica))
+        antigo, self.icone = self.icone, novo
+        mostrou = self._mandar(MUDAR, self._dados(COM_ICONE | COM_DICA, dica=dica))
         if antigo:
             _u.DestroyIcon(antigo)
+        return mostrou
 
     def avisar(self, titulo: str, texto: str) -> None:
         tipo = AVISO_DA_KORA | RESPEITAR_SILENCIO
