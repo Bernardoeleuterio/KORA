@@ -101,8 +101,15 @@ class Bandeja:
     def _mandar(self, acao: int, dados: Dados) -> bool:
         return bool(_s.Shell_NotifyIconW(acao, ctypes.byref(dados)))
 
-    def _por(self) -> bool:
-        return self._mandar(POR, self._dados(COM_MENSAGEM | COM_ICONE | COM_DICA, dica=self.dica))
+    def _por(self) -> None:
+        dados = self._dados(COM_MENSAGEM | COM_ICONE | COM_DICA, dica=self.dica)
+        # Com pressa, o Windows as vezes poe o icone e diz que nao: ai so mudar funciona.
+        self.posto = self._mandar(POR, dados) or self._mandar(MUDAR, dados)
+
+    def garantir(self) -> None:
+        """Ao ligar com o Windows, a barra pode ainda nao responder: sem insistir, a KORA ficaria ligada sem sinal."""
+        if not self.posto:
+            self._por()
 
     def mudar(self, dica: str, icone: Path) -> bool:
         """True se o Windows esta mostrando o novo."""

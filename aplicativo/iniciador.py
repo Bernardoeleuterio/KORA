@@ -331,6 +331,8 @@ class Aplicativo:
     def _arrumar_icone(self, ligado: bool) -> None:
         if ligado and not self.bandeja:
             self.bandeja = Bandeja(ICONE, LIGADA, self.abrir, self._itens())
+        elif ligado:
+            self.bandeja.garantir()
         elif self.bandeja and not ligado:
             self._parar_de_ouvir()
             self.bandeja.fechar()
@@ -393,7 +395,7 @@ class Aplicativo:
             self.bandeja.avisar("Continuo ligada", "Estou no ícone perto do relógio. Por ele você me abre ou desliga.")
 
     def _mostrar_avisos(self) -> None:
-        if not self.bandeja or self.avisos.empty() or time.monotonic() < self.proximo_aviso:
+        if not self.bandeja or not self.bandeja.posto or self.avisos.empty() or time.monotonic() < self.proximo_aviso:
             return
         aviso = self.avisos.get()
         self.bandeja.avisar(aviso["titulo"], aviso["texto"])

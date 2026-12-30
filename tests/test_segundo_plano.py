@@ -354,6 +354,23 @@ def test_icone_aparece_avisa_abre_e_some(nada_na_tela, monkeypatch):
     bandeja.Bandeja(iniciador.ICONE, "de novo", lambda: None, []).fechar()
 
 
+def test_icone_recusado_pelo_windows_e_posto_de_novo_e_nenhum_aviso_se_perde(kora, ligado, nada_na_tela, monkeypatch):
+    """Acontece ao ligar com o Windows: a barra ainda nao responde, e a KORA ficaria ligada sem sinal nenhum."""
+    responde = []
+    original = bandeja._s.Shell_NotifyIconW
+    monkeypatch.setattr(bandeja, "_s", SimpleNamespace(Shell_NotifyIconW=lambda *a: bool(responde) and original(*a)))
+    kora.avisos.put({"titulo": "Um", "texto": "t"})
+    assert kora.a_cada_segundo()
+    assert nada_na_tela.icones == []
+    responde.append(1)
+    assert kora.a_cada_segundo()
+    assert nada_na_tela.icones[0][:3] == (bandeja.POR, bandeja.COM_MENSAGEM | bandeja.COM_ICONE | bandeja.COM_DICA, iniciador.LIGADA)
+    assert nada_na_tela.avisos() == [("Um", "t")]
+    # Posto uma vez so.
+    kora.a_cada_segundo()
+    assert [i[0] for i in nada_na_tela.icones].count(bandeja.POR) == 1
+
+
 # --- O iniciador, com janela e servidor de mentira ---
 
 
