@@ -10,11 +10,14 @@ import json
 import os
 import re
 import subprocess
+import sys
 import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+
+from backend import config
 
 PRAZO = 12 * 60
 PRAZO_DO_ANTIGRAVITY = "10m"  # Um pouco antes do nosso, para ele mesmo encerrar e contar o motivo.
@@ -44,7 +47,7 @@ PROGRAMAS = {
         "Claude",
         "claude.exe",
         ("USERPROFILE", r".local\bin"),
-        (2, 1, 259),  # A primeira com --permission-prompts.
+        (2, 1, 295),  # A primeira com onFailure nos ganchos; antes dela, um Seguranca quebrado deixaria tudo passar.
         "Instale o Claude Code pelo instalador oficial e abra uma vez para entrar na conta.",
         "Atualize com “claude update” e tente de novo.",
         "Abra o Claude Code uma vez, entre na sua conta e tente de novo.",
@@ -126,6 +129,65 @@ def conferir_versao(agente: str, comando: list[str]) -> None:
         )
 
 
+# --- O Seguranca ---
+
+RAIZ = Path(__file__).resolve().parents[2]
+PORTA = Path(__file__).with_name("porta_do_seguranca.py")
+PRAZO_DO_GANCHO = 15  # Mais que o prazo do proprio Seguranca, para ele mesmo desistir e anotar o motivo.
+
+
+def _pasta_do_seguranca() -> Path:
+    return Path(config.KORA_SEGURANCA) if config.KORA_SEGURANCA else RAIZ / "escritorio3d"
+
+
+def _ganchos_do_antigravity() -> Path:
+    return Path.home() / ".gemini" / "config" / "hooks.json"
+
+
+def _vigia_o_antigravity(porta: Path) -> bool:
+    """O gancho que o dono instalou no Antigravity esta ligado e chama este Seguranca?"""
+
+    def simples(texto: str) -> str:
+        return re.sub(r"[\\/]+", "/", texto).lower()
+
+    if not porta.is_file():
+        return False
+    try:
+        grupos = json.loads(_ganchos_do_antigravity().read_text(encoding="utf-8-sig")).values()
+        return any(
+            simples(str(porta)) in simples(str(gancho.get("command")))
+            for grupo in grupos
+            if isinstance(grupo, dict) and grupo.get("enabled") is not False
+            for bloco in grupo.get("PreToolUse") or []
+            for gancho in bloco["hooks"]
+        )
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return False
+
+
+def exigir_seguranca(agente: str) -> None:
+    """Nenhum agente trabalha sem vigia: falta o Seguranca, falta a tarefa, e o dono fica sabendo."""
+    pasta, nome = _pasta_do_seguranca(), PROGRAMAS[agente].nome
+    if not pasta.is_absolute() or not (pasta / "seguranca.py").is_file():
+        raise AgenteRecusado(
+            f"Não achei o Segurança neste computador, e o {nome} não trabalha sem ele vigiando. Nada foi feito."
+        )
+    if agente == "antigravity" and not _vigia_o_antigravity(pasta / "porta_antigravity.py"):
+        raise AgenteRecusado("O Segurança não está ligado no Antigravity, e ele não trabalha sem vigia. Nada foi feito.")
+
+
+def ajustes_do_claude() -> str:
+    """Com --restricted o Claude ignora os ajustes do dono, e o gancho do Seguranca que esta la: aqui ele volta."""
+    gancho = {
+        "type": "command",
+        "command": sys.executable,
+        "args": ["-I", "-S", "-B", str(PORTA), str(_pasta_do_seguranca())],
+        "timeout": PRAZO_DO_GANCHO,
+        "onFailure": "block",
+    }
+    return json.dumps({"hooks": {"PreToolUse": [{"matcher": "*", "hooks": [gancho]}]}})
+
+
 # --- Os comandos ---
 
 # Por cima do que o dono tiver nas configuracoes dele: nada roda sem perguntar, e aqui ninguem responde.
@@ -142,6 +204,7 @@ def montar_comando(
     agente: str, comando: list[str], instrucao: str, editar: bool, conversa: str | None = None, nova: str | None = None
 ) -> tuple[list[str], str]:
     """Os argumentos e o que vai pela entrada padrao. `nova` e o id que o Claude deve dar a uma conversa nova."""
+    exigir_seguranca(agente)
     if agente == "claude":
         args = [
             *comando, "-p", "--restricted",
@@ -149,6 +212,7 @@ def montar_comando(
             "--permission-mode", "acceptEdits" if editar else "dontAsk",
             "--permission-prompts", "none",
             "--strict-mcp-config", "--disallowedTools", "mcp__*",
+            "--settings", ajustes_do_claude(),
             "--max-turns", MAX_PASSOS,
             "--output-format", "json",
         ]  # fmt: skip

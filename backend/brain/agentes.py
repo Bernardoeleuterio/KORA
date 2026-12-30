@@ -155,6 +155,7 @@ def _exigir_livre() -> None:
 def _exigir_programa(agente: str, proibidas: list[Path]) -> list[str]:
     comando = agentes_programas.comando_do(agente, [*proibidas, agentes_pastas.pasta_das_copias()])
     agentes_programas.conferir_versao(agente, comando)
+    agentes_programas.exigir_seguranca(agente)
     return comando
 
 
@@ -305,7 +306,10 @@ def _executar(tarefa: Tarefa, comando: list[str]) -> tuple[str, str]:
         return FALHOU, resultado.problema + aviso
     mensagem = f"O {tarefa.nome} terminou a tarefa em “{tarefa.projeto}”, em {_tempo(tarefa.segundos)}."
     if resultado.negado:
-        mensagem += " Ele tentou algo que eu não deixo e foi barrado, então confira se ficou completo."
+        mensagem += (
+            " Ele tentou algo que eu não deixo, ou que pedia o seu sim, e foi barrado: isso não foi feito. "
+            "Confira se ficou completo."
+        )
     return TERMINOU, mensagem + aviso
 
 

@@ -1,3 +1,4 @@
+import json
 import sys
 from pathlib import Path
 
@@ -104,7 +105,7 @@ def sem_oferta_na_tela(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def sem_agente_de_verdade(monkeypatch):
+def sem_agente_de_verdade(monkeypatch, tmp_path_factory):
     """Nenhum teste chama o Claude ou o Antigravity instalados, nem avisa o escritorio 3D que estiver aberto."""
 
     def recusar(agente, proibidas):
@@ -116,3 +117,12 @@ def sem_agente_de_verdade(monkeypatch):
     monkeypatch.setattr(agentes_programas, "comando_do", recusar)
     monkeypatch.setattr(agentes, "PORTA_DO_ESCRITORIO", None)
     monkeypatch.setattr(agentes, "_ultima", None)
+    # Um Seguranca de mentira, ligado nos dois: o de verdade, se houver neste computador, nao anota nada dos testes.
+    pasta = tmp_path_factory.mktemp("seguranca")
+    for nome in ("seguranca.py", "porta_antigravity.py"):
+        (pasta / nome).write_text("def _falhou(*a, **k): pass\ndef porta(): pass\n", encoding="utf-8")
+    gancho = {"type": "command", "command": f"python.exe -I {pasta / 'porta_antigravity.py'}"}
+    ligado = {"vigia": {"PreToolUse": [{"matcher": ".*", "hooks": [gancho]}]}}
+    (pasta / "hooks.json").write_text(json.dumps(ligado), encoding="utf-8")
+    monkeypatch.setattr(config, "KORA_SEGURANCA", str(pasta))
+    monkeypatch.setattr(agentes_programas, "_ganchos_do_antigravity", lambda: pasta / "hooks.json")
