@@ -83,7 +83,8 @@ DUVIDAS = {
     "pode explicar", "pode me explicar", "pode explicar melhor", "nao entendi", "nao entendi nada", "nao entendi isso",
     "nao entendi direito", "eu nao entendi", "repete", "repete por favor",
 }  # fmt: skip
-_UMA_DUVIDA = "|".join(sorted(DUVIDAS, key=len, reverse=True))
+# Sem as que terminam em " por favor": o fim da expressao ja as aceita, e ler de dois jeitos a faz travar.
+_UMA_DUVIDA = "|".join(sorted((d for d in DUVIDAS if not d.endswith(" por favor")), key=len, reverse=True))
 _SO_DUVIDAS = re.compile(rf"(?:(?:mas|espera|calma) )*(?:{_UMA_DUVIDA})(?: (?:{_UMA_DUVIDA}|por favor))*")
 
 
