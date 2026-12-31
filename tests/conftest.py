@@ -100,6 +100,12 @@ def sem_cerebro_escolhido(monkeypatch, tmp_path):
 
 
 @pytest.fixture(autouse=True)
+def pasta_do_aplicativo(monkeypatch, tmp_path):
+    """As escolhas reais do dono no aplicativo do computador nao entram nos testes, nem sao mudadas por eles."""
+    monkeypatch.setenv("KORA_APLICATIVO_PASTA", str(tmp_path / "aplicativo"))
+
+
+@pytest.fixture(autouse=True)
 def sem_oferta_na_tela(monkeypatch):
     monkeypatch.setattr(oferta, "_dona", None)
 

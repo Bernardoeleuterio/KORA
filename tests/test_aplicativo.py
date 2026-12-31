@@ -28,6 +28,23 @@ def ambiente_falso(monkeypatch, tmp_path):
     monkeypatch.setenv("OBSIDIAN_VAULT_PATH", str(tmp_path / "cofre"))
     for nome in ("HISTORICO_DB_PATH", "INDICE_SEMANTICO_DB_PATH"):
         monkeypatch.setenv(nome, str(tmp_path / f"{nome}.db"))
+    # Ao ligar, o servidor apaga a pasta cerebro-aberto ao lado deste arquivo: nunca a de uma KORA em uso.
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "dados"))
+    monkeypatch.setenv("KORA_CEREBRO_ARQUIVO", str(tmp_path / "dados/KORA/cerebro.json"))
+
+
+@pytest.fixture
+def kora_em_uso(monkeypatch, tmp_path):
+    """Faz o papel da KORA do dono: a memoria do cerebro aberto, que o servidor de teste nao pode apagar.
+
+    Peça antes de `ambiente_falso`.
+    """
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "do-dono"))
+    monkeypatch.setenv("KORA_CEREBRO_ARQUIVO", str(tmp_path / "do-dono/KORA/cerebro.json"))
+    memoria = tmp_path / "do-dono/KORA/cerebro-aberto/memoria.txt"
+    memoria.parent.mkdir(parents=True)
+    memoria.touch()
+    return memoria
 
 
 def porta_qualquer() -> int:
@@ -55,7 +72,7 @@ def test_porta_ocupada_passa_para_a_seguinte(monkeypatch):
             iniciador.escolher_porta()
 
 
-def test_liga_a_kora_so_neste_pc_e_desliga(ambiente_falso):
+def test_liga_a_kora_so_neste_pc_e_desliga(kora_em_uso, ambiente_falso):
     porta = porta_qualquer()
     kora = iniciador.Servidor(porta)
     try:
@@ -71,6 +88,7 @@ def test_liga_a_kora_so_neste_pc_e_desliga(ambiente_falso):
         kora.desligar()
     # Encerrou sozinho, a pedido: nao precisou ser derrubado.
     assert kora.processo.returncode == 0
+    assert kora_em_uso.exists()
 
 
 def test_servidor_para_se_o_iniciador_cair(ambiente_falso):
@@ -121,7 +139,7 @@ def test_websocket_de_outro_site_e_recusado():
     assert enviados == [{"type": "websocket.close", "code": 1008}]
 
 
-def test_so_o_aplicativo_poe_o_escritorio_e_o_cerebro_na_tela():
+def test_so_o_aplicativo_poe_as_partes_dele_na_tela():
     original = (servidor.main.DIRETORIO_FRONTEND / "index.html").read_text(encoding="utf-8")
     cliente = TestClient(servidor.ComPartesDoAplicativo(servidor.main.app))
     for endereco in ("/", "/index.html"):
@@ -131,9 +149,9 @@ def test_so_o_aplicativo_poe_o_escritorio_e_o_cerebro_na_tela():
         assert pagina.headers["cache-control"] == "no-cache"
         linhas = pagina.text.splitlines()
         a_mais = [linha for linha in linhas if "/aplicativo/" in linha]
-        assert len(a_mais) == 4
+        assert len(a_mais) == 6
         assert [linha for linha in linhas if linha not in a_mais] == original.splitlines()
-    for parte in ("escritorio", "cerebro"):
+    for parte in ("escritorio", "cerebro", "segundo-plano"):
         for nome, tipo in (("js", "text/javascript"), ("css", "text/css")):
             arquivo = cliente.get(f"/aplicativo/{parte}.{nome}")
             assert arquivo.status_code == 200

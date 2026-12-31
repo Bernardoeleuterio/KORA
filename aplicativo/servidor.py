@@ -11,7 +11,7 @@ from pathlib import Path
 import uvicorn
 from starlette.responses import FileResponse, HTMLResponse, PlainTextResponse
 
-from aplicativo import windows
+from aplicativo import segundo_plano, windows
 from backend import main, tela_offline
 from backend.brain import cerebros, piloto
 
@@ -20,8 +20,8 @@ SEGUNDOS_PARA_ENCERRAR = 3
 # O escritorio 3D, outro programa deste PC (o mesmo endereco esta em tela/escritorio.js).
 ESCRITORIO = "http://127.0.0.1:8050"
 TELA = Path(__file__).parent / "tela"
-# O que so o aplicativo tem: o escritorio e a escolha do cerebro.
-PARTES = ("escritorio", "cerebro")
+# O que so o aplicativo tem: o escritorio, a escolha do cerebro e o que fazer com a janela fechada.
+PARTES = ("escritorio", "cerebro", "segundo-plano")
 DA_TELA = {
     f"/aplicativo/{parte}.{fim}": tipo for parte in PARTES for fim, tipo in (("js", "text/javascript"), ("css", "text/css"))
 }
@@ -32,14 +32,16 @@ MARCAS = {
 
 
 class ComPartesDoAplicativo:
-    """Poe na tela o botao do escritorio e a escolha do cerebro. Fica aqui, e nao em frontend/, para o site nao mudar em nada."""
+    """Poe na tela o que so o aplicativo tem, e atende as rotas do segundo plano. Fica aqui, e nao em frontend/, para o site nao mudar em nada."""
 
     def __init__(self, app):
         self.app = app
 
     async def __call__(self, scope, receive, send) -> None:
         app = self.app
-        if scope["type"] == "http" and scope["method"] == "GET":
+        if scope["type"] == "http" and scope["path"] in (segundo_plano.ROTA, segundo_plano.ROTA_DOS_AVISOS):
+            app = segundo_plano.app
+        elif scope["type"] == "http" and scope["method"] == "GET":
             if scope["path"] in ("/", "/index.html"):
                 # A unica pagina que pode aparecer dentro da KORA.
                 so_ele = {"Content-Security-Policy": f"frame-src {ESCRITORIO}"}

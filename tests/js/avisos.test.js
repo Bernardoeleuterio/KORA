@@ -181,3 +181,12 @@ test("no computador, avisa que terminou so com a janela fora de foco; no site, n
     await avisos.avisarPronto("A resposta está pronta.");
     assert.equal(notificadas.length, 1);
 });
+
+test("com o segundo plano do aplicativo ligado, o Windows nao avisa em dobro: aqui fica so a faixa", async (t) => {
+    comecar(t, "13:55");
+    const { avisos, faixa } = aba([evento("Aula", "14:00")]);
+    avisos.porFora = true;
+    await passar(t, 1);
+    assert.deepEqual(notificadas, []);
+    assert.equal(faixa(), "Às 14:00: Aula");
+});

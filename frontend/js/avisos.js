@@ -25,6 +25,8 @@ class Avisos {
         this.painel = painel;
         this.agenda = [];
         this.feitos = {};
+        // No aplicativo do computador, com o segundo plano ligado, quem avisa e o icone da KORA (ver aplicativo/avisos.py).
+        this.porFora = false;
         this.escondidaDesde = document.hidden ? Date.now() : null;
         this.botao = document.getElementById("botao-avisos");
         this.faixa = document.getElementById("aviso-agenda");
@@ -134,7 +136,7 @@ class Avisos {
     async _avisar({ titulo, inicio }) {
         const hora = inicio.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" });
         const nome = titulo.slice(0, Avisos.MAX_TITULO);
-        const notificou = this._temPermissao() && (await this._notificar(`Compromisso às ${hora}`, nome));
+        const notificou = !this.porFora && this._temPermissao() && (await this._notificar(`Compromisso às ${hora}`, nome));
         if (notificou) return;
         // Dois compromissos juntos: o segundo nao pode apagar o primeiro.
         const anterior = this.compromissoNaFaixa ? `${this.texto.textContent}\n` : "";
