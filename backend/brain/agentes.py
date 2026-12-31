@@ -10,6 +10,7 @@ import http.client
 import json
 import logging
 import re
+import tempfile
 import threading
 import time
 import unicodedata
@@ -22,6 +23,7 @@ from fastapi import APIRouter
 
 from backend.brain import agentes_pastas, agentes_programas, confirmacao, historico, piloto
 from backend.brain.agentes_programas import PROGRAMAS, AgenteRecusado
+from backend.brain.cerebro_porta import ARROBA, esconder_arroba, mostrar_arroba
 
 logger = logging.getLogger("kora.agentes")
 
@@ -155,6 +157,7 @@ def _exigir_livre() -> None:
 def _exigir_programa(agente: str, proibidas: list[Path]) -> list[str]:
     comando = agentes_programas.comando_do(agente, [*proibidas, agentes_pastas.pasta_das_copias()])
     agentes_programas.conferir_versao(agente, comando)
+    agentes_programas.exigir_seguranca(agente)
     return comando
 
 
@@ -247,7 +250,11 @@ def _instrucao(tarefa: Tarefa) -> str:
     if tarefa.continua and not tarefa.conversa:
         # O programa nao guardou a conversa: a copia tem o que ja foi feito, e isto conta o resto.
         pedido = f"{pedido}\n\nIsto continua uma tarefa anterior nesta mesma pasta, que era:\n{tarefa.continua}"
-    return INSTRUCAO.format(modo=PODE_EDITAR if tarefa.editar else SO_LER, pedido=pedido)
+    modo = PODE_EDITAR if tarefa.editar else SO_LER
+    if "@" in pedido:
+        modo += f" No pedido, {ARROBA} e o sinal de arroba: nos arquivos e na resposta, escreva o sinal de verdade."
+    # Com "@arquivo", o programa leria o arquivo sozinho, sem ferramenta e sem passar pelo Seguranca.
+    return esconder_arroba(INSTRUCAO.format(modo=modo, pedido=pedido))
 
 
 def _trabalhar(tarefa: Tarefa, comando: list[str]) -> None:
@@ -282,18 +289,22 @@ def _executar(tarefa: Tarefa, comando: list[str]) -> tuple[str, str]:
     tarefa.copia.conferir_antes_de(tarefa.agente)
     if tarefa.cancelar.is_set():
         return CANCELADA, ""
+    agentes_programas.ensaiar(tarefa.agente)
     nova = str(uuid.uuid4()) if tarefa.agente == "claude" and not tarefa.conversa else None
-    args, entrada = agentes_programas.montar_comando(
-        tarefa.agente, comando, _instrucao(tarefa), tarefa.editar, tarefa.conversa, nova
-    )
-    tarefa.estado = RODANDO
-    saida = agentes_programas.rodar(
-        args, tarefa.copia.pasta, agentes_programas.montar_ambiente(), entrada, parar=tarefa.cancelar.is_set
-    )
+    with tempfile.TemporaryDirectory(prefix="kora-vigia-", ignore_cleanup_errors=True) as pasta:
+        marcas = Path(pasta)
+        args, entrada = agentes_programas.montar_comando(
+            tarefa.agente, comando, _instrucao(tarefa), tarefa.editar, marcas, tarefa.conversa, nova
+        )
+        tarefa.estado = RODANDO
+        saida = agentes_programas.rodar(
+            args, tarefa.copia.pasta, agentes_programas.montar_ambiente(), entrada, parar=tarefa.cancelar.is_set
+        )
+        sem_vigia, falhas_do_vigia = agentes_programas.conferir_vigia(tarefa.agente, saida, marcas)
     resultado = agentes_programas.interpretar(tarefa.agente, saida)
     # Com o id escolhido por nos, da para continuar ate uma tarefa cancelada no meio.
     tarefa.conversa = resultado.conversa or tarefa.conversa or (nova if saida.motivo else None)
-    tarefa.resposta = resultado.texto
+    tarefa.resposta = mostrar_arroba(resultado.texto)
     aviso = ""
     try:
         tarefa.arquivos, tarefa.mais_arquivos, tarefa.diff = tarefa.copia.mudancas()
@@ -301,11 +312,17 @@ def _executar(tarefa: Tarefa, comando: list[str]) -> tuple[str, str]:
         aviso, tarefa.sem_lista = f" {erro}", True
     if saida.motivo == "cancelada":
         return CANCELADA, ""
+    aviso = falhas_do_vigia + aviso
+    if sem_vigia:
+        return FALHOU, sem_vigia + aviso
     if not resultado.deu_certo:
         return FALHOU, resultado.problema + aviso
     mensagem = f"O {tarefa.nome} terminou a tarefa em “{tarefa.projeto}”, em {_tempo(tarefa.segundos)}."
     if resultado.negado:
-        mensagem += " Ele tentou algo que eu não deixo e foi barrado, então confira se ficou completo."
+        mensagem += (
+            " Ele tentou algo que eu não deixo, ou que pedia o seu sim, e foi barrado: isso não foi feito. "
+            "Confira se ficou completo."
+        )
     return TERMINOU, mensagem + aviso
 
 

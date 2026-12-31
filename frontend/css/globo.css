@@ -1,6 +1,9 @@
 /* O globo de neurônios no centro (ver js/globo.js). A tela dele é maior que o #orbe, para a luz não ser
    cortada, e não recebe toque: quem recebe é o #orbe. */
 .palco { position: relative; }
+/* A tela do globo passa da borda no celular: cortar aqui evita que a página fique mais larga que a tela.
+   "clip", e não "hidden", para não criar uma área que rola. */
+.hud { overflow-x: clip; }
 .globo { position: absolute; top: 50%; left: 50%; translate: -50% -50%; pointer-events: none; }
 .globo-fotos img { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; transition: opacity .7s ease; }
 /* O #orbe fica por cima só para o toque: a tela dele continua vazia. */

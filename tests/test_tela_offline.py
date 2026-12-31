@@ -65,6 +65,12 @@ def test_o_globo_funciona_sem_internet_e_sem_placa_de_video():
     assert "http" not in roteiro
 
 
+def test_a_tela_do_globo_nao_alarga_a_pagina_no_celular():
+    # A tela do globo e maior que o palco: sem o corte, no celular a pagina fica mais larga que a tela.
+    estilo = (main.DIRETORIO_FRONTEND / "css" / "globo.css").read_text(encoding="utf-8")
+    assert ".hud { overflow-x: clip; }" in estilo
+
+
 def test_navegador_sempre_confere_se_o_arquivo_mudou():
     cliente = TestClient(main.app)
     for endereco in ("/", "/js/app.js", "/css/styles.css"):
