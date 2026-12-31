@@ -23,7 +23,7 @@ Dois cliques em `aplicativo\Instalar KORA.cmd` abrem um menu. Ele mostra o plano
 
 ## Com a janela fechada
 
-Vem desligado. Para ligar: o botão de monitor, no alto da tela, e "Continuar ligada e me avisar". Para desligar: a mesma caixa, ou o botão direito no ícone da KORA perto do relógio do Windows. Se o ícone não aparecer, procure na setinha "^". Se o Windows recusar o ícone por 1 minuto e não houver janela, a KORA abre a janela; se nem isso der, ela fecha.
+Vem desligado. Para ligar: o botão de monitor, no alto da tela, e "Continuar ligada e me avisar". Para desligar: a mesma caixa, ou o botão direito no ícone da KORA perto do relógio do Windows. Se o ícone não aparecer, procure na setinha "^". Se o Windows recusar o ícone por 1 minuto e não houver janela, a KORA abre a janela, uma vez só; se você a fechar e o ícone continuar recusado, ou se nem a janela abrir, ela fecha.
 
 - **Avisos:** uns 10 minutos antes de um compromisso, quando um agente termina e quando o resumo da manhã está pronto. O texto não diz o assunto, porque pode aparecer na tela bloqueada. Clicar abre a janela.
 - **Silêncio:** nada das 22h às 7h. O que terminou de noite é avisado às 7h. Se você pediu à KORA para silenciar os lembretes por um tempo, o agente e o resumo também esperam; compromisso avisa mesmo assim.

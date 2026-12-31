@@ -590,6 +590,51 @@ def test_sem_icone_e_sem_janela_por_um_minuto_ela_se_mostra_ou_encerra(kora, lig
     assert len(nada_na_tela.quadros) == int(not janela_abre)
 
 
+def test_sem_icone_a_janela_so_se_abre_sozinha_uma_vez(kora, ligado, nada_na_tela, monkeypatch):
+    agora = relogio_de_mentira(monkeypatch)
+    recusa, original = [True], bandeja._s.Shell_NotifyIconW
+    monkeypatch.setattr(bandeja, "_s", SimpleNamespace(Shell_NotifyIconW=lambda *a: not recusa and original(*a)))
+
+    def esperar_um_minuto():
+        assert kora.a_cada_segundo()
+        agora[0] += 61
+        assert kora.a_cada_segundo()
+
+    def fechar_a_janela() -> bool:
+        kora.abertas.clear()
+        return kora.a_cada_segundo()
+
+    # Aberta por ele (aqui, a da partida e a do atalho) nao conta como abertura sozinha.
+    assert fechar_a_janela()
+    kora.abrir()
+    assert fechar_a_janela()
+    esperar_um_minuto()
+    assert len(kora.abertas) == 1
+
+    # O icone voltou: a regra recomeca.
+    recusa.clear()
+    assert kora.a_cada_segundo()
+    recusa.append(True)
+    kora.bandeja.posto = False
+    assert fechar_a_janela()
+    esperar_um_minuto()
+    assert len(kora.abertas) == 1
+
+    # Ele desligou e religou a escolha, com a janela aberta: tambem recomeca.
+    escolhas.guardar(escolhas.Escolhas())
+    assert kora.a_cada_segundo()
+    escolhas.guardar(escolhas.Escolhas(ligado=True))
+    assert kora.a_cada_segundo()
+    assert fechar_a_janela()
+    esperar_um_minuto()
+    assert len(kora.abertas) == 1
+
+    # Fechou a que se abriu sozinha, e o icone continua recusado: ela encerra, sem quadro nenhum.
+    assert not fechar_a_janela()
+    assert not kora.abertas
+    assert nada_na_tela.quadros == []
+
+
 def test_desligar_o_segundo_plano_joga_fora_os_avisos_na_fila(kora, ligado, nada_na_tela):
     kora.a_cada_segundo()
     kora.proximo_aviso = float("inf")

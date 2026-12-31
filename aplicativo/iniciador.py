@@ -242,6 +242,7 @@ class Aplicativo:
         self.contou_que_ficou = False
         self.proximo_aviso = 0.0
         self.sem_sinal_desde: float | None = None
+        self.abriu_sozinha = False
 
     def rodar(self, com_janela: bool = True) -> None:
         sobra = windows.janela_da_kora(str(self.perfil))
@@ -349,10 +350,19 @@ class Aplicativo:
                 self.bandeja = None
 
     def _conferir_sinal(self, ligado: bool) -> bool:
-        """Sem janela e sem icone por tempo demais, abre a janela; se nem isso der, False: a KORA encerra."""
-        if not ligado or self.janela or self.bandeja.posto:
+        """Sem janela e sem icone por tempo demais, abre a janela, uma vez so.
+
+        False, e a KORA encerra, se nem isso der ou se o dono fechar essa janela com o icone ainda recusado.
+        """
+        if not ligado or self.bandeja.posto:
+            # A regra recomeca.
+            self.sem_sinal_desde, self.abriu_sozinha = None, False
+            return True
+        if self.janela:
             self.sem_sinal_desde = None
             return True
+        if self.abriu_sozinha:
+            return False
         agora = time.monotonic()
         if self.sem_sinal_desde is None:
             self.sem_sinal_desde = agora
@@ -364,6 +374,7 @@ class Aplicativo:
         except NaoAbriu as erro:
             windows.avisar(f"Não consegui mostrar o ícone nem a janela, e vou fechar a KORA. {erro}")
             return False
+        self.abriu_sozinha = True
         return True
 
     def _itens(self) -> list:
