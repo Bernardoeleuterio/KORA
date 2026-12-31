@@ -145,10 +145,17 @@ def _pediu_silencio() -> bool:
 
 def novos(janela: str, agora: datetime | None = None) -> list[dict]:
     """Os avisos que ainda nao foram dados, para mostrar ja: [{"titulo", "texto"}]."""
+    global _resumo_depois_de
     agora = (agora or datetime.now(memoria.FUSO_BRASILIA)).astimezone(memoria.FUSO_BRASILIA)
     with _trava:
         if not escolhas.ler().ligado:
             return []
         noite = escolhas.em_silencio(agora)
+        # O resumo vem primeiro: e o que demora e pode falhar, e os outros so sao marcados como dados depois dele.
+        try:
+            resumo = _de_resumo(agora, janela, noite)
+        except Exception as erro:
+            logger.warning("Nao consegui montar o resumo (%s); tento de novo depois", type(erro).__name__)
+            _resumo_depois_de, resumo = time.monotonic() + ESPERA_SEM_RESUMO, []
         compromissos = [] if noite else _de_compromissos(agora)
-        return compromissos + _de_agente(agora, janela, noite) + _de_resumo(agora, janela, noite)
+        return compromissos + _de_agente(agora, janela, noite) + resumo

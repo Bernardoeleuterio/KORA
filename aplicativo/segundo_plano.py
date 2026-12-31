@@ -5,6 +5,7 @@ Ficam em uma aplicacao separada da KORA: o site nao recebe nem o codigo.
 
 import os
 import secrets
+import threading
 from typing import Literal
 
 from fastapi import Depends, FastAPI, Header, HTTPException, status
@@ -12,6 +13,7 @@ from pydantic import BaseModel, StrictBool
 
 from aplicativo import avisos, escolhas, ouvido
 from backend import main
+from backend.brain import cerebro_claude
 
 ROTA = "/aplicativo/segundo-plano"
 ROTA_DOS_AVISOS = f"{ROTA}/avisos"
@@ -58,4 +60,8 @@ def escolher(escolha: Escolha) -> dict:
 def avisos_novos(situacao: Janela, x_kora_segredo: str = Header(default="")) -> dict:
     if not _segredo or not secrets.compare_digest(x_kora_segredo.encode(), _segredo.encode()):
         raise HTTPException(status.HTTP_403_FORBIDDEN)
+    if situacao.janela == avisos.FECHADA:
+        # Sem janela ninguem conversa: o Claude aberto nao espera os 10 minutos parado. Em outra linha, porque
+        # fechar espera a resposta em andamento, se houver.
+        threading.Thread(target=cerebro_claude.fechar, daemon=True).start()
     return {"avisos": avisos.novos(situacao.janela)}

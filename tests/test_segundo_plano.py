@@ -18,7 +18,7 @@ if sys.platform != "win32":
 
 from aplicativo import avisos, bandeja, escolhas, iniciador, ouvido, segundo_plano, servidor, windows  # noqa: E402
 from backend import config  # noqa: E402
-from backend.brain import agentes, confirmacao, resumo_do_dia, silencio  # noqa: E402
+from backend.brain import agentes, cerebro_claude, confirmacao, resumo_do_dia, silencio  # noqa: E402
 from test_aplicativo import ambiente_falso, porta_qualquer  # noqa: E402, F401
 
 SEGREDO = "x" * 32
@@ -563,6 +563,70 @@ def test_do_iniciador_ao_servidor_real_o_segredo_vale(ambiente_falso, ligado):  
 
 
 
+def relogio_de_mentira(monkeypatch) -> list:
+    agora = [1000.0]
+    monkeypatch.setattr(iniciador, "time", SimpleNamespace(monotonic=lambda: agora[0], sleep=time.sleep))
+    return agora
+
+
+@pytest.mark.parametrize("janela_abre", [True, False])
+def test_sem_icone_e_sem_janela_por_um_minuto_ela_se_mostra_ou_encerra(kora, ligado, nada_na_tela, monkeypatch, janela_abre):
+    agora = relogio_de_mentira(monkeypatch)
+    monkeypatch.setattr(bandeja, "_s", SimpleNamespace(Shell_NotifyIconW=lambda *_: False))
+    if not janela_abre:
+
+        def falhar(*_):
+            raise iniciador.NaoAbriu("não abriu")
+
+        monkeypatch.setattr(iniciador, "abrir_janela", falhar)
+    kora.abertas.clear()
+    assert kora.a_cada_segundo()
+    agora[0] += 59
+    assert kora.a_cada_segundo()
+    assert not kora.abertas
+    agora[0] += 2
+    assert kora.a_cada_segundo() is janela_abre
+    assert len(kora.abertas) == int(janela_abre)
+    assert len(nada_na_tela.quadros) == int(not janela_abre)
+
+
+def test_desligar_o_segundo_plano_joga_fora_os_avisos_na_fila(kora, ligado, nada_na_tela):
+    kora.a_cada_segundo()
+    kora.proximo_aviso = float("inf")
+    kora.avisos.put({"titulo": "velho", "texto": "t"})
+    kora.desligar_segundo_plano()
+    kora.a_cada_segundo()
+    escolhas.guardar(escolhas.Escolhas(ligado=True))
+    kora.proximo_aviso = 0
+    kora.a_cada_segundo()
+    assert nada_na_tela.avisos() == []
+
+
+@pytest.mark.parametrize("janela, fecha", [("fechada", True), ("aberta", False), ("na-frente", False)])
+def test_sem_janela_o_claude_aberto_e_fechado(cliente, ligado, monkeypatch, janela, fecha):
+    fechou = threading.Event()
+    monkeypatch.setattr(cerebro_claude, "fechar", fechou.set)
+    monkeypatch.setattr(segundo_plano, "_segredo", SEGREDO)
+    monkeypatch.setattr(avisos, "novos", lambda janela: [])
+    resposta = cliente.post(segundo_plano.ROTA_DOS_AVISOS, json={"janela": janela}, headers={"X-KORA-Segredo": SEGREDO})
+    assert resposta.status_code == 200
+    assert fechou.wait(2 if fecha else 0.2) is fecha
+
+
+def test_resumo_que_falha_nao_leva_junto_o_aviso_do_compromisso(ligado, agenda, resumo, monkeypatch):
+    def quebrar(agora):
+        raise RuntimeError("sem resumo")
+
+    agenda.eventos = [compromisso("Dentista", "08:05")]
+    monkeypatch.setattr(resumo_do_dia, "montar", quebrar)
+    assert [a["titulo"] for a in avisos.novos("fechada", as_("08:00"))] == ["Compromisso às 08:05"]
+    assert avisos.novos("fechada", as_("08:01")) == []
+    # O resumo nao foi dado como avisado: sai quando der.
+    monkeypatch.setattr(resumo_do_dia, "montar", lambda agora: resumo | {"clima": "sol"})
+    monkeypatch.setattr(avisos, "_resumo_depois_de", 0.0)
+    assert [a["titulo"] for a in avisos.novos("fechada", as_("08:10"))] == ["Bom dia"]
+
+
 # --- "Ei, Cora" com a janela fechada: microfone e detector de mentira ---
 
 
@@ -717,6 +781,55 @@ def test_a_escuta_nao_grava_o_som_nem_o_poe_no_registro(som, monkeypatch, caplog
     assert "segredo" not in caplog.text
     assert som.abertos == 0
     assert set(tmp_path.rglob("*")) == antes
+
+
+def ouvindo_sem_janela(kora, som) -> None:
+    escolhas.guardar(escolhas.Escolhas(ligado=True, ouvir=True))
+    kora.abertas.clear()
+    kora.a_cada_segundo()
+    esperar(lambda: som.abertos == 1)
+
+
+def test_icone_que_some_fecha_o_microfone(kora, som, monkeypatch):
+    ouvindo_sem_janela(kora, som)
+    monkeypatch.setattr(bandeja, "_s", SimpleNamespace(Shell_NotifyIconW=lambda *_: False))
+    kora.bandeja.posto = False
+    assert kora.a_cada_segundo()
+    assert som.abertos == 0
+
+
+def test_com_o_microfone_preso_o_icone_fica_e_a_janela_nao_abre(kora, som, nada_na_tela, monkeypatch):
+    ouvindo_sem_janela(kora, som)
+    solta = kora.ouvido.desligar
+    monkeypatch.setattr(kora.ouvido, "desligar", lambda: False)
+    kora.abrir()
+    assert not kora.abertas
+    assert len(nada_na_tela.quadros) == 1
+    # Com uma janela na tela, a KORA segue viva depois de desligar, e e o icone que tem de esperar.
+    kora.abertas.add(1)
+    kora.janela = 1
+    kora.desligar_segundo_plano()
+    assert kora.a_cada_segundo()
+    assert kora.bandeja and dica(nada_na_tela) == iniciador.OUVINDO
+    assert not any(i[0] == bandeja.TIRAR for i in nada_na_tela.icones)
+    # Soltou: no segundo seguinte o icone sai.
+    monkeypatch.setattr(kora.ouvido, "desligar", solta)
+    kora.a_cada_segundo()
+    assert nada_na_tela.icones[-1][0] == bandeja.TIRAR
+    assert som.abertos == 0
+
+
+@pytest.mark.parametrize("solto", [True, False])
+def test_ao_encerrar_o_icone_so_sai_com_o_microfone_solto(kora, ligado, nada_na_tela, monkeypatch, solto):
+    monkeypatch.setattr(windows, "janela_da_kora", lambda perfil: None)
+    monkeypatch.setattr(iniciador, "escolher_porta", lambda: 1)
+    monkeypatch.setattr(windows, "acompanhar", lambda letra, abrir, segundo: segundo())
+    monkeypatch.setattr(kora.ouvido, "desligar", lambda: solto)
+    kora.rodar(com_janela=False)
+    assert any(i[0] == bandeja.TIRAR for i in nada_na_tela.icones) is solto
+    if not solto:
+        kora.bandeja.fechar()
+    kora.bandeja = None
 
 
 def test_a_janela_chamada_pela_voz_sabe_disso(tmp_path):

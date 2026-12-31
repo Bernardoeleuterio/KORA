@@ -8,12 +8,13 @@ Abre a KORA deste computador (não o site) em janela própria. O servidor liga s
 - **Avisos do Windows:** ligue o sino no alto da tela, uma vez. Eles chegam quando a resposta ou a tarefa de um agente termina com a janela fora de foco, sem mostrar o conteúdo.
 - **Escritório 3D:** o botão "Escritório", no alto, mostra o escritório na mesma janela; a conversa fica em uma coluna ao lado, para escrever, falar e responder os pedidos sem sair dali. "Conversa ao lado" (ou `Ctrl+B`) recolhe e abre a coluna, e a escolha fica guardada. Em janela com menos de 960 px, aparece um de cada vez. Para voltar à tela cheia: o mesmo botão ou `Esc`. Ele precisa estar ligado à parte (porta 8050): a KORA não o liga sozinha.
 - **Quem pensa pela KORA:** o botão ao lado de "Conectada" troca entre Claude, Antigravity e Gemini, só neste computador e a partir da próxima mensagem. O Claude usa o Claude Code instalado aqui, com o login e o plano do dono, e fica apagado até existir `KORA_CEREBRO_CLAUDE=sim` no `.env`. O Antigravity está em espera. Se o Claude falhar, a KORA avisa e o Gemini responde, sem repetir o que já foi feito. Fotos, resumos, pesquisa na web e busca nas notas continuam com o Gemini. A escolha fica em `%LOCALAPPDATA%\KORA\cerebro.json`.
-- **O Claude aberto:** com o Claude escolhido, o programa dele abre junto com a KORA, sem mandar nada, e fica esperando a próxima mensagem. Fecha sozinho depois de 10 minutos parado, ao trocar de cérebro ou modelo e ao fechar a janela. Depois de ler notas ou agenda, a KORA o troca por um novo, para o que foi lido não ficar na lembrança dele. As ferramentas só funcionam durante uma resposta, e sempre pela KORA.
+- **O Claude aberto:** com o Claude escolhido, o programa dele abre junto com a KORA, sem mandar nada, e fica esperando a próxima mensagem. Fecha sozinho depois de 10 minutos parado, ao trocar de cérebro ou modelo e ao fechar a janela (com o segundo plano ligado, até uns 20 segundos depois de fechar, ou ao terminar a resposta em andamento; a mensagem seguinte o abre de novo). Depois de ler notas ou agenda, a KORA o troca por um novo, para o que foi lido não ficar na lembrança dele. As ferramentas só funcionam durante uma resposta, e sempre pela KORA.
 
 ## Instalar
 
 Dois cliques em `aplicativo\Instalar KORA.cmd` abrem um menu. Ele mostra o plano e só age se você digitar "sim". Não pede administrador e não mexe no registro do Windows. Precisa do Python 3.13 (python.org).
 
+- **Caminho com `%`:** a pasta da KORA não pode ter esse sinal no caminho; o instalador recusa antes de criar qualquer coisa.
 - **Instalar:** cria o ambiente Python em `.venv`, baixa as bibliotecas de `requirements.txt` do pypi.org e põe os atalhos na Área de Trabalho e no Menu Iniciar. O que já existe fica como está.
 - **Só mostrar:** a opção 5, ou `py -3 aplicativo\instalar.py instalar --simular`. `--simular` vale para todas as ações.
 - **Ligar com o Windows:** é outra escolha, desligada. Põe um atalho na pasta Inicializar, que liga a KORA só com o ícone perto do relógio. Sem "Continuar ligada e me avisar" escolhido, ele não faz nada.
@@ -22,7 +23,7 @@ Dois cliques em `aplicativo\Instalar KORA.cmd` abrem um menu. Ele mostra o plano
 
 ## Com a janela fechada
 
-Vem desligado. Para ligar: o botão de monitor, no alto da tela, e "Continuar ligada e me avisar". Para desligar: a mesma caixa, ou o botão direito no ícone da KORA perto do relógio do Windows. Se o ícone não aparecer, procure na setinha "^".
+Vem desligado. Para ligar: o botão de monitor, no alto da tela, e "Continuar ligada e me avisar". Para desligar: a mesma caixa, ou o botão direito no ícone da KORA perto do relógio do Windows. Se o ícone não aparecer, procure na setinha "^". Se o Windows recusar o ícone por 1 minuto e não houver janela, a KORA abre a janela; se nem isso der, ela fecha.
 
 - **Avisos:** uns 10 minutos antes de um compromisso, quando um agente termina e quando o resumo da manhã está pronto. O texto não diz o assunto, porque pode aparecer na tela bloqueada. Clicar abre a janela.
 - **Silêncio:** nada das 22h às 7h. O que terminou de noite é avisado às 7h. Se você pediu à KORA para silenciar os lembretes por um tempo, o agente e o resumo também esperam; compromisso avisa mesmo assim.

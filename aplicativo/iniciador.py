@@ -41,6 +41,8 @@ SEGUNDOS_DE_UM_AVISO = 60
 SEGUNDOS_ENTRE_QUEDAS = 10 * 60
 # O Windows mostra um de cada vez.
 SEGUNDOS_DE_CADA_AVISO = 8
+# Sem janela e sem o icone, ninguem saberia que ela esta ligada.
+SEGUNDOS_SEM_SINAL = 60
 SEM_JANELA = "--sem-janela"
 LIGADA = "KORA: ligada também com a janela fechada"
 OUVINDO = "KORA: microfone ligado, esperando “Ei, Cora”"
@@ -239,6 +241,7 @@ class Aplicativo:
         self.queda: float | None = None
         self.contou_que_ficou = False
         self.proximo_aviso = 0.0
+        self.sem_sinal_desde: float | None = None
 
     def rodar(self, com_janela: bool = True) -> None:
         sobra = windows.janela_da_kora(str(self.perfil))
@@ -258,8 +261,8 @@ class Aplicativo:
             windows.acompanhar(LETRA, self.abrir, self.a_cada_segundo)
         finally:
             self.fim.set()
-            self.ouvido.desligar()
-            if self.bandeja:
+            # Com o microfone preso, o icone vermelho fica: o fim do processo solta os dois.
+            if self.ouvido.desligar() and self.bandeja:
                 self.bandeja.fechar()
             if self.servidor:
                 self.servidor.desligar()
@@ -269,7 +272,8 @@ class Aplicativo:
 
     def _mostrar_janela(self, chamada: bool = False) -> None:
         # A janela tem o microfone dela: os dois nunca ficam abertos juntos.
-        self._parar_de_ouvir()
+        if not self._parar_de_ouvir():
+            raise NaoAbriu("O microfone ainda não foi solto. Tente de novo; se repetir, feche a KORA pelo ícone.")
         if not self.janela or not windows.aberta(self.janela):
             self.janela = abrir_janela(self.servidor.porta, self.perfil, chamada)
         windows.trazer(self.janela)
@@ -308,6 +312,8 @@ class Aplicativo:
             self._contar_que_ficou()
         if self.ouvido.chamaram():
             self.abrir(chamada=True)
+        if not self._conferir_sinal(ligado):
+            return False
         self._arrumar_escuta(escolhido.ouvir and not self.janela)
         self._mostrar_avisos()
         return True
@@ -333,10 +339,32 @@ class Aplicativo:
             self.bandeja = Bandeja(ICONE, LIGADA, self.abrir, self._itens())
         elif ligado:
             self.bandeja.garantir()
-        elif self.bandeja and not ligado:
-            self._parar_de_ouvir()
-            self.bandeja.fechar()
-            self.bandeja = None
+        else:
+            # O que ainda nao foi mostrado ficaria velho ate ele religar.
+            while not self.avisos.empty():
+                self.avisos.get()
+            # O icone so sai com o microfone solto; se nao soltou, tenta de novo no segundo seguinte.
+            if self.bandeja and self._parar_de_ouvir():
+                self.bandeja.fechar()
+                self.bandeja = None
+
+    def _conferir_sinal(self, ligado: bool) -> bool:
+        """Sem janela e sem icone por tempo demais, abre a janela; se nem isso der, False: a KORA encerra."""
+        if not ligado or self.janela or self.bandeja.posto:
+            self.sem_sinal_desde = None
+            return True
+        agora = time.monotonic()
+        if self.sem_sinal_desde is None:
+            self.sem_sinal_desde = agora
+        if agora - self.sem_sinal_desde < SEGUNDOS_SEM_SINAL:
+            return True
+        self.sem_sinal_desde = None
+        try:
+            self._mostrar_janela()
+        except NaoAbriu as erro:
+            windows.avisar(f"Não consegui mostrar o ícone nem a janela, e vou fechar a KORA. {erro}")
+            return False
+        return True
 
     def _itens(self) -> list:
         parar = [("Parar de ouvir “Ei, Cora”", self.desligar_escuta)] if self.mostra_ouvindo else []
@@ -349,17 +377,23 @@ class Aplicativo:
         ]
 
     def _arrumar_escuta(self, ouvir: bool) -> None:
-        if ouvir and self.ouvido.pode_ligar():
+        # Sem o icone posto nao ha sinal: nao escuta, e para se ja escutava.
+        if not (ouvir and self.bandeja and self.bandeja.posto):
+            self._parar_de_ouvir()
+        elif self.ouvido.pode_ligar():
             # O sinal vem antes do microfone: se o Windows nao mostrar o icone, ela nao ouve.
             if self._mostrar_ouvindo(True):
                 self.ouvido.ligar()
-        elif not ouvir or not self.ouvido.ligado:
+        elif not self.ouvido.ligado:
             self._parar_de_ouvir()
 
-    def _parar_de_ouvir(self) -> None:
-        # E some depois dele: enquanto o microfone nao for solto, o sinal fica.
-        if self.ouvido.desligar() and self.mostra_ouvindo:
+    def _parar_de_ouvir(self) -> bool:
+        """True se o microfone esta solto."""
+        # O sinal some depois dele: enquanto o microfone nao for solto, o sinal fica.
+        soltou = self.ouvido.desligar()
+        if soltou and self.mostra_ouvindo:
             self._mostrar_ouvindo(False)
+        return soltou
 
     def _mostrar_ouvindo(self, ouvindo: bool) -> bool:
         if not self.bandeja:
