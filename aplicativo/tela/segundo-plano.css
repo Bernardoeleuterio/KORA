@@ -18,3 +18,14 @@
     .segundo-plano-botao { height: 44px; }
     .segundo-plano-painel { position: fixed; inset: 70px 12px auto auto; width: min(360px, 100vw - 24px); }
 }
+
+/* Em janela estreita, os botoes apertam menos o espaco de "quem pensa", que ficava sem nome nenhum */
+@media (max-width: 479px) {
+    .hud .topo { gap: 4px; }
+    .topo .marca { letter-spacing: .1em; }
+    /* Sem espaco, o proximo compromisso viraria so um risco */
+    .topo .proximo { display: none; }
+    .hud .topo :is(.segundo-plano-botao, .botao-avisos, .botao-voz), .hud:not(.no-escritorio) .topo .botao-escritorio { flex: none; width: 40px; }
+    .topo .segundo-plano { margin-left: auto; }
+    .topo .cerebro-botao { gap: 2px; padding: 0 4px 0 10px; }
+}
