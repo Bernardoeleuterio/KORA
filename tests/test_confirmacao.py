@@ -208,6 +208,20 @@ def test_frase_que_so_contem_sim_descarta_e_vai_para_o_modelo(monkeypatch, mundo
     assert mundo.feito == []
 
 
+def test_duvida_repetida_nao_trava_e_continua_duvida():
+    """Se "repete por favor" tambem couber como "repete" mais o "por favor" do fim, o tempo dobra a cada repeticao."""
+    # 21 repeticoes ja levam segundos na expressao ambigua: falha ai, sem chegar as 35 (uns 600 letras).
+    for vezes in (21, 35):
+        inicio = time.perf_counter()
+        assert not confirmacao._tem_duvida(" ".join(["repete por favor"] * vezes + ["x"]))
+        assert time.perf_counter() - inicio < 1
+    for duvida in confirmacao.DUVIDAS:
+        assert confirmacao._tem_duvida(duvida), duvida
+        assert confirmacao._tem_duvida(f"{duvida} por favor"), duvida
+    assert not confirmacao._tem_duvida("sim?")
+    assert "sim?" not in confirmacao.CONFIRMACOES
+
+
 def test_nao_descarta_sem_chamar_o_modelo(monkeypatch, mundo):
     _pedir(monkeypatch, mundo, SALVAR_NOTA)
 
