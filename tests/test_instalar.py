@@ -160,7 +160,7 @@ def test_falha_no_meio_fica_anotada_e_da_para_desfazer(lugar, ambiente_de_mentir
     assert not lugar.ambiente.exists()
 
 
-def test_nao_apaga_uma_pasta_que_nao_e_mais_o_ambiente(lugar, tmp_path, ambiente_de_mentira):
+def test_nao_apaga_uma_pasta_que_nao_e_mais_o_ambiente(lugar, tmp_path, ambiente_de_mentira, capsys):
     instalar.executar(lugar, "instalar", False, True, nunca)
     shutil.rmtree(lugar.ambiente)
     documentos = tmp_path / "Documentos"
@@ -170,11 +170,18 @@ def test_nao_apaga_uma_pasta_que_nao_e_mais_o_ambiente(lugar, tmp_path, ambiente
     (documentos / "Scripts/pythonw.exe").touch()
     # Uma juncao no lugar do ambiente levaria a apagar outra pasta.
     subprocess.run(["cmd", "/c", "mklink", "/J", str(lugar.ambiente), str(documentos)], check=True, capture_output=True)
-    assert instalar.executar(lugar, "desinstalar", False, True, nunca) == 1
+    assert instalar.executar(lugar, "ligar-com-windows", False, True, nunca) == 0
+    capsys.readouterr()
+    # So o ambiente fica: os atalhos saem, inclusive o de ligar com o Windows.
+    assert instalar.executar(lugar, "desinstalar", False, True, nunca) == 0
+    assert "virou um desvio" in capsys.readouterr().out
+    assert not any((pasta / "KORA.lnk").exists() for pasta in (*lugar.pastas.values(), lugar.inicializar))
+    assert lugar.ambiente.is_junction()
     assert (documentos / "pyvenv.cfg").is_file()
+    assert (documentos / "Scripts/pythonw.exe").is_file()
     ambiente_de_mentira.clear()
     assert instalar.executar(lugar, "instalar", False, True, nunca) == 0
-    assert ambiente_de_mentira == []
+    assert not any("venv" in comando or "pip" in comando for comando in ambiente_de_mentira)
     lugar.ambiente.rmdir()
 
 
@@ -227,6 +234,33 @@ def test_cria_um_ambiente_python_de_verdade(lugar):
     lugar._apagar_ambiente()
     assert not lugar.ambiente.exists()
     assert (lugar.raiz / ".env").read_text(encoding="utf-8") == "SEGREDO=1"
+
+
+@pytest.mark.parametrize("acao", ["instalar", "ligar-com-windows"])
+def test_porcentagem_no_caminho_e_recusada_antes_de_criar_qualquer_coisa(lugar, tmp_path, ambiente_de_mentira, capsys, acao):
+    raiz = tmp_path / "100%TEMP% kora"
+    shutil.copytree(lugar.raiz, raiz)
+    (raiz / ".venv/Scripts").mkdir(parents=True)
+    (raiz / ".venv/Scripts/pythonw.exe").touch()
+    outro = instalar.Instalador(raiz, lugar.pastas, lugar.inicializar)
+    antes = tudo(tmp_path)
+    assert instalar.executar(outro, acao, False, True, nunca) == 1
+    assert "sinal %" in capsys.readouterr().out
+    assert tudo(tmp_path) == antes
+    assert ambiente_de_mentira == []
+    # O roteiro dos atalhos, chamado a mao, tambem recusa.
+    with pytest.raises(instalar.NaoDeu):
+        outro._atalhos(lugar.inicializar)
+    assert tudo(tmp_path) == antes
+
+
+def test_o_powershell_e_chamado_pelo_caminho_completo(lugar, ambiente_de_mentira):
+    instalar.executar(lugar, "instalar", False, True, nunca)
+    chamados = [Path(comando[0]) for comando in ambiente_de_mentira if "-Command" in comando]
+    assert chamados
+    for programa in chamados:
+        assert programa.is_absolute() and programa.is_file()
+        assert str(programa).lower().endswith(r"\system32\windowspowershell\v1.0\powershell.exe")
 
 
 def test_menu(capsys):

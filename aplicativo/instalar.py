@@ -66,6 +66,13 @@ def _pasta_do_windows(numero: str) -> Path:
     return pasta
 
 
+def _powershell() -> Path:
+    """Pelo caminho completo: um powershell.exe posto em outra pasta nunca e chamado no lugar."""
+    sistema = ctypes.create_unicode_buffer(260)
+    ctypes.WinDLL("kernel32").GetSystemDirectoryW(sistema, len(sistema))
+    return Path(sistema.value) / "WindowsPowerShell/v1.0/powershell.exe"
+
+
 def _rodar(comando: list, o_que: str) -> None:
     if subprocess.run(comando, stdin=subprocess.DEVNULL).returncode:
         raise NaoDeu(f"Não consegui {o_que}. O que já foi feito está anotado: dá para tentar de novo ou desinstalar.")
@@ -103,6 +110,7 @@ class Instalador:
     # --- Os planos ---
 
     def instalar(self) -> Plano:
+        self._conferir_caminho()
         plano = Plano()
         meu = self.criado["ambiente"] and not self._refeito() and not self._desviado()
         if self.ambiente.exists() and not meu:
@@ -128,6 +136,7 @@ class Instalador:
         return plano
 
     def ligar_com_windows(self) -> Plano:
+        self._conferir_caminho()
         atalho = self.inicializar / "KORA.lnk"
         if atalho.exists():
             return Plano(fica=[f"O atalho {atalho}: já existe."])
@@ -152,7 +161,8 @@ class Instalador:
             texto = f"Tirar o atalho {Path(pasta) / 'KORA.lnk'}"
             plano.passos.append(Passo(texto, lambda p=pasta: self._tirar_atalho(p)))
         refeito = criado["ambiente"] and self._refeito()
-        if criado["ambiente"] and not refeito:
+        desviado = criado["ambiente"] and self._desviado()
+        if criado["ambiente"] and not refeito and not desviado:
             self._conferir_ambiente()
             plano.passos.append(Passo(f"Apagar o ambiente Python que criei em {self.ambiente}", self._apagar_ambiente))
         plano.fica = [
@@ -160,13 +170,23 @@ class Instalador:
             f"Suas escolhas e a senha guardada na janela, em {escolhas.pasta()}.",
             "Suas notas e sua agenda.",
         ]
-        if refeito:
+        if desviado:
+            plano.fica.append(f"O ambiente Python em {self.ambiente}: virou um desvio para outra pasta, e não apago nada lá.")
+        elif refeito:
             plano.fica.append(f"O ambiente Python em {self.ambiente}: não é mais o que eu criei.")
         elif not criado["ambiente"] and self.ambiente.exists():
             plano.fica.append(f"O ambiente Python em {self.ambiente}: não fui eu que criei.")
         return plano
 
     # --- Os passos ---
+
+    def _conferir_caminho(self) -> None:
+        # O atalho do Windows troca %nome% por outra coisa, e passaria a apontar para o lugar errado.
+        if "%" in str(self.raiz):
+            raise NaoDeu(
+                f"A pasta da KORA ({self.raiz}) tem o sinal % no caminho, e o atalho do Windows não funciona assim. "
+                "Mude a pasta de lugar ou de nome e tente de novo. Nada foi mudado."
+            )
 
     def _criar_ambiente(self) -> None:
         if sys.version_info < VERSAO_MINIMA:
@@ -189,7 +209,7 @@ class Instalador:
 
         roteiro = f"& {aspas(self.raiz / 'aplicativo/atalhos.ps1')} -Pastas {aspas(pasta)} {' '.join(opcoes)}; exit $LASTEXITCODE"
         # So para este comando: a regra de roteiros do Windows continua igual.
-        _rodar(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", roteiro], "mexer no atalho")
+        _rodar([_powershell(), "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", roteiro], "mexer no atalho")
 
     def _criar_atalho(self, pasta: Path) -> None:
         self._atalhos(pasta)

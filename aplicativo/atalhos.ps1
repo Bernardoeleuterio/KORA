@@ -11,6 +11,7 @@ $python = Join-Path $raiz '.venv\Scripts\pythonw.exe'
 $iniciador = Join-Path $PSScriptRoot 'iniciador.py'
 $argumentos = "`"$iniciador`""
 if ($SemJanela) { $argumentos += ' --sem-janela' }
+if (-not $Desfazer -and $raiz.Contains('%')) { "A pasta da KORA tem o sinal % no caminho, e o atalho nao funcionaria: $raiz"; exit 1 }
 if (-not $Desfazer -and -not (Test-Path -LiteralPath $python)) { "Nao achei $python"; exit 1 }
 $shell = New-Object -ComObject WScript.Shell
 foreach ($pasta in $Pastas) {
